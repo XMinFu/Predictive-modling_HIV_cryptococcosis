@@ -1,0 +1,5468 @@
+---
+title: 
+"Project2_Systemastic and temporal risk factor predictions associated with three-year mortality in untreated HIV-associated and disseminated cryptococcosis patients involving CNS"
+author: "Xuemin Fu"
+date: "2023-01-07"
+output:
+   pdf_document:
+     latex_engine: xelatex
+---
+
+```{r set up, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+```{r packages}
+library(tidyverse)
+library(clustMixType)
+library(plyr)
+library(dplyr)   # library for data manipulatio
+#ggpubr: creates publication ready plots
+library(ggpubr)
+library(readxl)
+#factoextra: Extract and Visualize the Results of Multivariate Data Analyses.
+library(factoextra)
+library(FactoMineR)
+library(cluster)
+library(tidyr)
+library(broom)
+library(purrr)
+library(ggplot2)
+library(plotly)
+library(ClusterR)
+# library(FunCluster)
+library(NbClust)
+library(gridExtra)
+library(pheatmap)
+library(knitr)   # for using kable() function to render table
+library(GGally) #ggpair
+library("gplots")
+library(NbClust)
+library(devtools)
+#install_github("jokergoo/ComplexHeatmap")
+library(ComplexHeatmap)  ####需要引用！
+#library(wesanderson)
+# names(wes_palettes)
+library(RColorBrewer)
+library(writexl)  #export datframe excel
+library(janitor)  #replace col name special character
+#if (!require("stringr")) install.packages("stringr")
+library("stringr")
+library(table1)
+library(MatchIt) 
+require(missForest) #rf
+require(DMwR2) #impute outliers
+library(ggalluvial)
+library(data.table)
+library(ggalt) #geom_dumbbell
+library(rms) #RCS. Restricted Cubic Spline
+library("survival")
+library("survminer")
+library(pROC)
+library(timeROC)
+library(ggsci)
+library(patchwork)
+library(tinytex)
+library(Hmisc)
+library(survivalROC) #ROC
+library(epiDisplay)# Load epicalc package to calcuate AUC
+# library(censReg) ###Tobit model
+# library(stargazer) ##Latex
+# library(VGAM)
+library(rio)
+library(forcats)
+library("fdrtool") #FDR adjust
+library(gt) #make beautiful table
+library(caTools) #train,test
+#Font
+library(ggthemes)
+library(extrafont)
+library(remotes)
+
+```
+
+
+```{r update}
+#list all old packages
+# old.packages()
+# #update alll
+# update_packages()
+# remotes::install_version("Rttf2pt1", version = "1.3.8")
+# extrafont::font_import()
+# loadfonts(quiet = T)
+# fonts()
+```
+
+
+##Load Theme
+```{r theme}
+my_theme <- function(base_size = 10,
+                     base_family = "sans"){
+  #Arial
+  theme_minimal(base_size = base_size, 
+                base_family = base_family) +
+    theme(axis.text = element_text(size = 11,
+                                 face = "bold",
+                                 colour="black"),
+          axis.title = element_text(size = 10),
+          axis.title.x = element_blank(),
+     # axis.text.x = element_text(angle = 0, 
+     #                             vjust = 0.5, 
+     #                             hjust = 0.5),
+     axis.line.x=element_line(linetype=1,
+                              color="black",
+                              size=1),
+     axis.line.y = element_line(linetype=1,
+                              color="black",
+                              size=1),
+     axis.ticks.y = element_line(size = 1),
+     axis.ticks.x  = element_line(size = 1),
+     panel.grid.major =element_blank(), #不显示网格线
+     panel.grid.minor = element_blank(),  #不显示网格线
+      # panel.background = element_rect(fill = "#f7fdff"),
+      # strip.background = element_rect(fill = "#001d60", 
+      #                                 color = "#00113a", 
+      #                                 size =0.5),
+      # strip.text = element_text(face = "bold", 
+      #                           size = 10, 
+      #                           color = "white"),
+      legend.position = "right",
+      legend.justification = "center",
+      legend.key.size = unit(1, 'cm'),
+      legend.background = element_blank(),
+      panel.border = element_rect(color = "white", 
+                                  fill = NA, 
+                                  size = 0.5)
+      
+    )
+}
+
+#theme_set(my_theme())
+#clust_colmap <- c("#f7286d","#1faae0","#ffbf1f")
+
+
+
+```
+
+
+
+```{r}
+data_dir <- file.path(
+ "~/Desktop/Project/202212HIV_CN/P2_Cryptococcemia","data")
+
+plot_dir <- file.path( "~/Desktop/Project/202212HIV_CN/P2_Cryptococcemia",
+  "plots")
+```
+
+
+## Dataset input
+```{r read clinical raw data_df_craw}
+raw <- file.path(data_dir, 
+                 "20230225.xlsx")
+df_craw <- read_excel(raw, col_names = TRUE)
+
+head(df_craw)
+dim(df_craw)
+
+```
+
+
+```{r prepare clinical dataset_dfc}
+#修改所有列名，空格变_
+names(df_craw) <- str_replace_all(names(df_craw), " ", "_")
+names(df_craw) <- str_replace_all(names(df_craw), "-", "_")
+#选取隐球菌脑炎数据集中HIV阳性和未使用抗病毒治疗(after)的数据
+dfc <- df_craw %>% 
+  dplyr::filter(HIV == "Y") %>% 
+  dplyr::filter(HARRT == "After") %>% 
+  dplyr::filter(Sites_of_involvement != "Lung+Blood")
+  
+dfc <- as.data.frame(unclass(dfc),   
+      #convert all character col to factor
+                stringsAsFactors = TRUE) 
+dfc$Underlying_disease <- dfc$Underlying.disease.
+
+#factor
+cols <- c("Underlying_disease",
+          "Subdivision_of_complications")
+dfc[cols] <- lapply(dfc[cols], as.factor)
+
+#num
+cols <- c("CD4","CD8", "CD4.CD8","PCT")
+dfc[cols] <- lapply(dfc[cols], as.numeric)
+
+dim(dfc)
+#names(dfc)
+
+```
+
+
+```{r barplot_NA_function}
+bar_missing <- function(x){
+  require(reshape2)
+  x %>%
+    is.na %>%
+    melt %>%
+    ggplot(data = .,
+           aes(x = Var2)) +
+    geom_bar(aes(y=(..count..),fill=value),alpha=0.7)+
+    scale_fill_manual(values=c("skyblue","red"),
+                      name = "",
+                      labels = c("Available","Missing"))+
+    theme_minimal()+
+    theme(axis.text.x = element_text(angle=45, vjust=0.5)) +
+    labs(x = "Variables in Dataset",
+         y = "Observations")+
+    coord_flip()+
+    theme(axis.text.x = element_text(size=10),
+          axis.text.y = element_text(size=3))
+}
+
+```
+
+
+```{r missing bar plot_dfc}
+bar_missing(dfc)
+```
+
+
+```{r remove cols with >30% NA}
+threshold <- 0.3 #for a 30% cut-off
+cna_rm <- function(df){
+  df <- df %>% 
+  dplyr::select(where(~mean(is.na(.)) < threshold)) %>% 
+  #drop_na(CD4.CD8)
+  return(df)
+  }
+```
+
+
+```{r missing plot_dfc}
+dfc <- cna_rm(dfc)
+bar_missing(dfc)
+
+```
+
+
+##Read cytokine dataset
+
+```{r read cytokine dataset_blood_df_cyto_b}
+cytokine_blood <- file.path(data_dir, 
+                 "20230301cry_blood_CM.xlsx")
+df_cyto_b <- read_excel(cytokine_blood, col_names = TRUE)
+dim(df_cyto_b)
+```
+
+
+```{r}
+#去除NA超过70%的行
+keepb <- rowMeans(is.na(df_cyto_b[,1:28])) <= 0.7
+keepb
+df_cytob <- df_cyto_b[keepb, ]
+df_cytob <- cna_rm(df_cytob)
+
+df_cytob$ID <- df_cytob$...1
+df_cytob$if_death <- df_cytob$Death
+df_cytob <- df_cytob[,3:31]
+```
+
+
+
+```{r}
+bar_missing(df_cytob)
+dim(df_cytob)
+str(df_cytob)
+
+```
+
+
+
+```{r}
+
+for (col in 1:ncol(df_cytob)){
+    colnames(df_cytob)[col] <-  sub("Hu", "", colnames(df_cytob)[col])
+}
+
+df_cytob <- clean_names(df_cytob, case = "title")
+names(df_cytob) <- str_replace_all(names(df_cytob), " ", "_")
+
+```
+
+
+
+```{r}
+names(df_cytob)
+dim(df_cytob)
+```
+
+```{r}
+names(dfc)
+dfc$Sites_of_involvement
+```
+
+##Read CSF cytokine data
+```{r read cytokine dataset_CSF_df_cyto_c}
+cytokine_csf <- file.path(data_dir, 
+                 "20230301cry_CSF_CM.xlsx")
+df_cyto_c <- read_excel(cytokine_csf, #path
+                     col_names = TRUE) 
+dim(df_cyto_c)
+```
+
+
+```{r}
+#去除NA超过70%的行
+keepc <- rowMeans(is.na(df_cyto_c[,1:28])) <= 0.7
+#keepc
+df_cytoc <- df_cyto_c[keepc, ]
+df_cytoc <- cna_rm(df_cytoc)
+```
+
+
+```{r}
+bar_missing(df_cytoc)
+dim(df_cytoc)
+
+```
+
+
+
+```{r}
+for (col in 2:ncol(df_cytoc)){
+    colnames(df_cytoc)[col] <-  sub("Hu", "", colnames(df_cytoc)[col])
+}
+
+df_cytoc <- clean_names(df_cytoc, case = "title")
+names(df_cytoc) <- str_replace_all(names(df_cytoc), " ", "_")
+names(df_cytoc)
+```
+
+
+```{r}
+df_cytoc$ID <- df_cytoc$X1
+df_cytoc$If_Death <- df_cytoc$Death
+df_cytoc <- df_cytoc[,3:31]
+names(df_cytoc)
+dim(df_cytoc)
+```
+
+
+##read HIV dynamic data
+```{r df_fo_f}
+# flow diagram 
+
+follow_uphiv <- file.path(data_dir, 
+                 "20230224dynamic.xlsx")
+df_follow_hiv <- read_excel(follow_uphiv, col_names = TRUE)
+
+df_fo_f <- merge(dfc,  #x
+                 df_follow_hiv,  #y
+                 by="ID")
+
+#names(df_fo_f)
+dim(df_fo_f)
+
+```
+
+
+##read CM dynamic data
+```{r}
+follow_upcm <- file.path(data_dir, 
+                 "20230224CM.xlsx")
+df_follow_cm <- read_excel(follow_upcm, col_names = TRUE)
+
+df_fo_fcm <- merge(dfc,  #x
+                 df_follow_cm,  #y
+                 by="ID")
+dim(df_fo_fcm)
+
+```
+
+
+##Merge all clinical, HIV and CM data
+```{r}
+df_followall <- merge(df_fo_f,
+                      df_fo_fcm,
+                       by="ID") %>% 
+  clean_names( case = "title")
+
+names(df_followall) <- str_replace_all(names(df_followall), " ", "_")
+
+dim(df_followall)
+
+#names(df_followall)
+
+```
+
+
+##Merge clinical and blood cytokine data n=53
+```{r Cytokine_blood df_cyb}
+df_cyb <- merge(dfc, 
+                df_cytob, 
+                by.x= "ID",
+                by.y = "Id") 
+head(df_cyb)
+
+# names(df_cyto1) <- str_replace_all(names(df_cyto1), "-", "_")
+
+df_cyb <- clean_names(df_cyb, case = "title")
+names(df_cyb) <- str_replace_all(names(df_cyb), " ", "_")
+
+#names(df_cyb)
+dim(df_cyb)
+
+```
+
+
+
+##Merge clinical and blood cytokine, and follow-up data  n=53
+```{r df_including clinical and cytokines}
+dfc_all <- merge(x=df_followall,
+                y=df_cyb,
+                by="Id")
+
+dfc_all <- clean_names(dfc_all, case = "title")
+names(dfc_all) <-  str_replace_all(names(dfc_all), " ", "_")
+
+dim(dfc_all)
+
+```
+
+
+#Table of Clinical features
+```{r}
+levels(dfc$Death) <- c("Alive within 3 years",
+                       "Died within 3 years" )
+
+```
+
+
+```{r add p value}
+pvalue <- function(x, 
+                   ...) {
+  # Construct vectors of data y, and groups (strata) g
+  y <- unlist(x)
+  g <- factor(rep(1:length(x), times=sapply(x, length)))
+  if (is.numeric(y)) {
+    # For numeric variables, perform a standard 2-sample t-test
+    p <- t.test(y ~ g)$p.value    #wilcox.test(y ~ g)$p.value
+      #t.test(y ~ g)$p.value
+  } else {
+    # For categorical variables, perform a chi-squared test of independence
+    p <- chisq.test(table(y, g))$p.value
+  }
+  # Format the p-value, using an HTML entity for the less-than sign.
+  # The initial empty string places the output on the line below the variable label.
+  c("", sub("<", "&lt;", format.pval(p, digits=3, eps=0.001)))
+}
+
+
+
+```
+
+
+
+```{r}
+levels(dfc$Gender) <- c("Female", "Male")
+dfc$Gender <- factor(dfc$Gender, 
+                     levels = c("Male","Female" ))
+
+units(dfc$Age)      <- "years"
+
+label(dfc$Exposure)     <- "Exposure history"
+levels(dfc$Exposure) <- c("No", "Yes")
+
+label(dfc$Smoking)  <- "Smoking history"
+levels(dfc$Smoking) <- c("No", "Yes")
+
+levels(dfc$Diabetes) <- c("No", "Yes")
+
+label(dfc$CLD) <- "Chronic liver disease"
+levels(dfc$CLD) <- c("No", "Yes")
+
+label(dfc$CKD) <- "Chronic kidney disease"
+levels(dfc$CKD) <- c("No", "Yes")
+
+label(dfc$SOT) <- "History of solid organ transplantation"
+levels(dfc$SOT) <- c("No", "Yes")
+
+label(dfc$HOT) <- "History of tuberculosis"
+levels(dfc$HOT) <- c("No", "Yes")
+
+label(dfc$AOID) <- "Autoimmune or inflammatory disease"
+levels(dfc$AOID) <- c("No", "Yes")
+
+label(dfc$Malignancies) <- "Malignancies"
+levels(dfc$Malignancies) <- c("No", "Yes")
+
+label(dfc$respiratory_symptom) <-"Respiratory symptoms"
+levels(dfc$respiratory_symptom) <- c("No", "Yes")
+
+label(dfc$neurological_symptoms) <- "Neurological symptoms"
+levels(dfc$neurological_symptoms) <- c("No", "Yes")
+
+levels(dfc$Fever) <- c("No", "Yes")
+
+label(dfc$Comorbidities) <-"None of above"
+
+label(dfc$neurological_symptoms) <- "Neurological symptoms"
+
+
+label(dfc$Glucose_.mmol.l. ) <- "CSF glucose(mmol/L)"
+
+label(dfc$Total_protein_.g.l.) <-"CSF total protein(g/L)"
+
+label(dfc$CrAg_titres_Classfication) <- "Serum CrAg titres"
+      
+units(dfc$CD4)      <- "cells/μL" 
+units(dfc$CD8)      <- "cells/μL" 
+units(dfc$ICP)      <- "mmH₂O" 
+
+label(dfc$Sofa_classification_2) <- "SOFA score"
+levels(dfc$Sofa_classification_2) <- c("SOFA<2", "SOFA≥2")
+
+label(dfc$CURB_65_classification) <- "CURB-65 severity score"
+levels(dfc$CURB_65_classification) <- c("High risk[3,5]",
+                                        "Low risk[0,1]",
+                                        "Moderate risk[2]")
+dfc$CURB_65_classification <- factor(dfc$CURB_65_classification, 
+                     levels = c("Low risk[0,1]",
+                                "Moderate risk[2]",
+                                "High risk[3,5]"))
+
+
+label(dfc$Glasgow_classification_1) <- "Glasgow Coma Scale"
+levels(dfc$Glasgow_classification_1) <- c("Mild[13,15]",
+                                          "Moderate[9,12]" ,
+                                          "Severe[3,8]")
+
+units(dfc$ALB)      <- "g/L" 
+units(dfc$WBC)      <- "×10^9/L" 
+units(dfc$N)      <- "×10^9/L" 
+units(dfc$L)      <- "×10^9/L" 
+units(dfc$HB)      <- "g/L" 
+
+
+```
+
+
+```{r}
+dfc_labels <- list(
+    variables=list(
+                   Age="Age (years)",
+                   BMI ="BMI",
+                   Gender="Gender",
+                   Exposure = "Exposure history",
+                   Smoking ="Smoking history",
+                   Diabetes ="Diabetes",
+                   CLD = "Chronic liver disease",
+                   CKD = "Chronic kidney disease",
+                   SOT = "History of solid organ transplantation",
+                   HOT = "History of tuberculosis",
+                   AOID="Autoimmune or inflammatory disease",
+                   Malignancies = "Malignancies",
+                   Fever = "Fever", 
+                   respiratory_symptom = "Respiratory symptoms",
+                   neurological_symptoms="Neurological symptoms",
+                   Existence = "Existence"
+    # groups=list("", "", "Death"))
+
+      )) 
+
+```
+
+
+```{r}
+#调整Total列至最左侧
+#dfc_strata <- c(  list(Total=dfc), 
+                #split(dfc, dfc$SOFA_Group))
+```
+
+
+```{r}
+dfc_render_cont <- function(x) {
+    with(stats.apply.rounding(stats.default(x), digits=3), 
+         c("", "Mean (SD)"=sprintf("%s (&plusmn; %s)", MEAN, SD)))
+}
+
+dfc_render_cat <- function(x) {
+    c("", sapply(stats.default(x), 
+                 function(y) with(y,
+        sprintf("%d(%1.0f)", FREQ, PCT))))
+}
+
+# dfc_render_cat <- function(x) {
+#     c("", sapply(stats.default(x), 
+#                  function(y) with(y,
+#         sprintf("%d (%0.0f %%)", FREQ, PCT))))
+# }
+
+```
+ 
+ 
+##Table1_comparsion for clinical features between groups
+```{r}
+# t1 <- table1(dfc, 
+#              dfc_labels,
+#              render.continuous=dfc_render_cont,
+#              render.categorical=dfc_render_cat,
+#            #  topclass="Rtable1-zebra", #三线表格式
+#             # overall="Total"
+#             #overall=F
+#           )
+#   
+#   t1
+
+ t1 <-  table1(~ Age + Gender + BMI +
+        Diabetes + CLD + CKD + Malignancies+ Comorbidities+ 
+        respiratory_symptom + neurological_symptoms +
+        Tuberculosis  + CMV  + PCP   +  NTM + Syphilis +  
+        Others + CD4 + CD8 +
+        Serum_Glucose+ CSF_Red_blood_cell+ CSF_White_blood_cell +
+        WBC + N + L + HB +  ALB +  CrAg_titres_Classfication +  
+        ICP + Total_protein_.g.l.+ Glucose_.mmol.l. +
+        Glasgow_classification_1 +  CURB_65_classification +  
+        Sofa_classification_2 
+        | Death,
+       data=dfc,
+      extra.col=list(`P-value`=pvalue), #pvalue is function above
+     #  topclass="Rtable1-zebra", #三线表格式
+    #  overall="Total",
+      overall = FALSE,
+       render.continuous=dfc_render_cont,
+       render.categorical=dfc_render_cat
+       )
+t1
+```
+
+
+```{r total table for clinical}
+t2 <-  table1(~ Age + Gender + BMI +
+        Diabetes + CLD + CKD + Malignancies+ Comorbidities+ 
+        respiratory_symptom + neurological_symptoms +
+        Tuberculosis  + CMV  + PCP   +  NTM + Syphilis +  
+        Others + CD4 + CD8 +
+        WBC + N + L + HB +  ALB +  
+       
+          CrAg_titres_Classfication +  
+        ICP + Total_protein_.g.l.+ Glucose_.mmol.l. +
+        Glasgow_classification_1 +  CURB_65_classification +  
+        Sofa_classification_2 
+        | Death,
+       data=dfc,
+     # extra.col=list(`P-value`=pvalue),
+     #  topclass="Rtable1-zebra", #三线表格式
+      overall="Total",
+     # overall = FALSE,
+       render.continuous=dfc_render_cont,
+       render.categorical=dfc_render_cat
+       )
+t2
+
+# Exposure + Fever + Complication + 
+#Underlying_disease + Subdivision_of_complications+Penicillium_marNeffei
+#CRP_Y +  Sites_of_involvement  +Intracranial_lesion +Headache + Dizziness + + PCT  + TBil +AST +ALT +ALB +Cr+BUN +LDH ++ Chlorine_.mmol.l. 
+
+```
+
+
+
+```{r}
+
+# kruskal.test(data=dfc,
+#         CD4.CD8  ~ SOFA_Group)
+# 
+# library(PMCMRplus)
+# 
+# PMCMRplus::kwAllPairsDunnTest(Diabetes~SOFA_Group,
+#                           data=dfc)
+
+```
+
+
+##Cytokine
+```{r outliers_blood}
+# outlier detection and normalizing
+#Outlier Treament using random forest
+outlierTreament<-function(x){
+  qnt <- quantile(x, probs=c(.25, .75), na.rm = T)
+  H <- 1.5 * IQR(x, na.rm = T)
+  x[x < (qnt[1] - H)] <- NA
+  x[x > (qnt[2] + H)] <- NA
+  return(x)}
+```
+
+
+##Treat outliers with RF model
+```{r}
+numeric_cols<-names(df_cytob)[sapply(df_cytob, is.numeric)]
+numeric_data<-df_cytob[,names(df_cytob)%in%numeric_cols]
+Outlier_miss_b<-as.data.frame(sapply(numeric_data,
+                                     outlierTreament))
+
+set.seed(123)
+Ozone_rf_b<-missForest(Outlier_miss_b)$ximp
+names(Ozone_rf_b)
+```
+
+
+```{r}
+df_cy_rf_b <- cbind(Ozone_rf_b, df_cytob[,c("Id")])
+
+df_cyb_rf <- merge(df_cy_rf_b, 
+                dfc, 
+                by.x = "Id",
+                by.y = "ID") 
+```
+
+
+
+```{r}
+summary(df_cyb_rf$Death)
+#head(df_cyb_rf)
+names(df_cyb_rf)
+```
+
+
+
+```{r df_cyb1}
+df_cyb1 <- df_cyb_rf[,c(numeric_cols,"Death")]
+summary(df_cyb1$Death)
+
+```
+
+
+#Dealing with 0 for log (fit censored data)
+###Censored model(Tobit Regression)
+```{r}
+# df_cyb1$Vegf
+# df_cyb_log$Vegf
+# 
+# df_cyb1 %>% ggplot(aes(x = Vegf)) +
+#     geom_histogram(binwidth = 100, color = "#00573C", fill = "#00573C") +
+#     theme_classic() +
+#     scale_x_continuous(expand = c(0, 0)) +
+#     scale_y_continuous(expand = c(0, 0))
+# 
+# sort(table(df_cyb1$Vegf),decreasing=TRUE)[1:10]
+
+```
+
+```{r}
+# function that gives the density of normal distribution
+# for given mean and sd, scaled to be on a count metric
+# for the histogram: count = density * sample size * bin width
+# fnorm <- function(x, var, bw = 15) {
+#   dnorm(x, mean = mean(var), sd(var)) * length(var)  * bw
+# }
+# 
+# # setup base plot
+# pnorm <- ggplot(df_cyb1, 
+#                 aes(x = Vegf))
+# 
+# # histogram, coloured by proportion in different programs
+# # with a normal distribution overlayed
+# pnorm + stat_bin(binwidth=15) +
+#   stat_function(fun = fnorm, size = 1,
+#     args = list(var = df_cyb1$Vegf))
+
+```
+
+
+
+```{r}
+#how the data is censored with the left = 0 and right = Inf arguments. The Inf is short for infinite, so this argument simply tells R that the data is not right-censored. The left = 0 tells R that the dependent variable is left censored at 0; were we dealing with right-censored data, we would use left = -Inf and set our right censoring with the right option.
+
+
+# fit_vegf <- AER::tobit(Vegf ~ Vegf, 
+#       left = 0, right = Inf, dist = "gaussian",
+#       data = df_cyb1)
+# 
+# vegf_t <- predict(fit_vegf) 
+```
+
+
+```{r}
+# df_cyb1$Vegf
+# 
+# vegf_t
+# 
+# df_cyb_log$Vegf
+```
+
+
+```{r density_plot_function}
+f_density <- function(x = Il_6,
+                      df= df_cyb1){
+    ggplot(data = df 
+           # aes(group = Death, 
+           #     fill = Death)
+           ) +
+    geom_density(aes_string(x = x),
+                 adjust = 1.5, 
+                 alpha = 0.4) +
+    labs(title = paste("Title for variable", x))+
+     scale_x_continuous(expand=c(0,0))+
+              scale_y_continuous(expand=c(0,0), limit=c(0,NA))
+}
+
+```
+
+
+
+
+```{r cytokine names list}
+# cyto_cols <- c("Il_1b", "Il_1Ra","Il_2","Il_4", "Il_5",        
+#                "Il_6" ,"Il_7" ,"Il_8", "Il_9" ,"Il_10" ,      
+#               "Il_12_p70", "Il_13","Il_15" ,"Il_17" , "Eotaxin",              
+#               "Fgf_Basic_44", "G_Csf", "Gm_Csf","Ifn_g", "Ip_10",       
+#               "Mcp_1_Mcaf", "Mip_1a", "Pdgf_Bb", "Mip_1b", "Rantes" ,     
+#                 "Tnf_a","Vegf")
+
+cyto_ls <- lapply(seq_along(df_cyb1[1:27]), function(i) paste(names(df_cyb1)[[i]]))
+
+cyto_var <- names(df_cyb1[1:27])
+
+# cyto_ls #list
+# cyto_var #var
+
+```
+
+
+```{r density plot for all cytokine_blood}
+lapply(cyto_var, function(x) f_density(x, df=df_cyb1))
+```
+
+
+
+```{r}
+# fit_tobit_b <- function(x = Il_1b){
+#      fit <- AER::tobit(x ~ x, 
+#       left = 0, right = Inf, dist = "gaussian",
+#       data = df_cyb1)
+#      # tobit <- survival::predict(fit) 
+#       return(fit)
+# }
+# tobit_fitls_b <- lapply(df_cyb1[cyto_var], fit_tobit_b)
+# tobit_rs_b <- lapply(tobit_fitls_b, predict) 
+```
+
+
+
+```{r  tobit regression and log10 function}
+fit_tobit_log <- function(x,
+                            df){
+#  df = df_cyb1
+ min <- df %>% 
+  dplyr::select(!c(If_Death)) %>% 
+  select_if(is.numeric) %>% 
+  mutate(across(everything(), ~ if_else(. == 0, NA_real_, .))) %>%  
+  summarise(across(everything(), ~ min(., na.rm = TRUE)))
+ 
+ a <- which(names(df) %in%c(x))  
+ corre_factor <- min[a]/2
+ cor <- df[,c(x)] + corre_factor[, c(x)]
+  return(log10(cor))  #log10
+}
+
+```
+
+
+
+```{r}
+df_cy_b_log <- sapply(cyto_var,
+                     function(x) fit_tobit_log(x, df=df_cyb1),
+                     simplify = FALSE,
+                     USE.NAMES = TRUE) %>% 
+              as.data.frame() 
+df_cyb_log <- cbind(df_cy_b_log,
+                    df_cyb1$Death) %>% 
+   mutate(Death = df_cyb1$Death)
+df_cyb_log <- df_cyb_log[c(1:27,29)]
+dim(df_cyb_log)
+head(df_cyb_log)
+```
+
+
+
+```{r}
+lapply(df_cyb1[1:27], f_density)
+```
+
+
+```{r}
+lapply(df_cy_b_log, f_density)
+```
+
+
+```{r}
+f_density(x = df_cyb1$Il_6,
+          df= df_cyb1)
+
+f_density(x = df_cyb_log$Il_6,
+          df= df_cyb_log)
+
+f_density(x = df_cyb1$Vegf,
+          df= df_cyb1)
+
+f_density(x = df_cyb_log$Vegf,
+          df= df_cyb_log)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+```{r function_boxplot_blood}
+cyb_vplot <- function(var ="Il_1Ra",
+                     data = df_cyb_log,
+                     group= "Death"
+                     ) {
+  pd <-  position_dodge(width = 0.5)
+  co <- c( "#0C4B8E", "#BF382A")
+     p <- ggboxplot(data, 
+                    x = group, 
+                    y = var,
+                    #fill = group, 
+                    color = group,
+                    size=1,
+                    notch = F,
+                    #alpha=0.8,
+                    width=0.5,
+                    outlier.shape = NA
+                    #position=pd
+                    )+
+            geom_jitter(aes(colour = Death,
+                            fill = Death),
+                        position=position_jitter(width = 0.25, height = 0.5),
+                  size=7,
+                  alpha = 0.8
+              ) +
+        scale_color_manual(values = c( "#0C4B8E", "#BF382A"))+
+       stat_summary(fun.y = mean,
+               geom = "point",    
+               shape = 18, 
+               size = 4,
+               colour= co)+
+      #绘制箱线图 #设置填充的颜色
+  stat_boxplot(geom = "errorbar", # Error bars
+               width = 0.09,
+               size=1.1,
+               position=pd,
+               colour= co 
+               ) +    # Bars width
+    # scale_y_log10()+
+ #scale_y_continuous(expand = expansion(mult = 0.1))+ #, limits =c(0,NA)  
+  
+   # geom_boxplot(notch = F, fatten = NA,
+   #             position = pd, colour = "white", fill = "white", 
+   #             outlier.colour = NA) +
+   #  geom_boxplot( aes(fill = group, 
+   #                color = "black"),
+   #                notch = F, lwd = 0.75, 
+   #                fatten = 0.6,
+   #                 position = pd
+   
+  theme_classic()+ #背景变为白色
+  my_theme()
+
+ #  Add p-value
+  p+stat_compare_means(label = "p.signif",
+                       method = "t.test" ,       #"wilcox.test",
+                       size=8,
+                       label.x.npc = "middle")
+}
+
+
+
+
+```
+
+
+
+
+```{r Boxplot_blood1}
+
+
+# names(df_cyb_f)
+# var_b <- names(df_cyb_f$Il_6[2:28])
+vplot_b <- lapply(cyto_var, cyb_vplot)
+#cy_vplot("Il_1Ra")
+
+```
+
+
+
+```{r Boxplot_blood2}
+for (n in 1:length(vplot_b)) {
+  numeric_cols<-names(df_cytob)[sapply(df_cytob, is.numeric)]
+  # var_b <- names(df_cyb_f[2:28])
+  cyto_vp <- file.path(plot_dir)
+  #pdf(file=pca_plot, useDingbats = FALSE)
+   pdf(file=paste0(cyto_vp, 
+                   "/cyto_blood/",
+                   numeric_cols[n], 
+                   ".pdf", sep=""),
+       useDingbats = FALSE,
+       width = 7, height = 6) 
+   # 可以设置图片的大小
+   print(vplot_b[n])   # 这里一定要print()出来。或者直接plot()出来，否则pdf是空的
+   dev.off()
+}
+
+
+```
+
+
+
+```{r }
+t3cyto_b <- file.path(plot_dir,"t3_cyto_b.csv")
+t3_cyto_b <-  table1(~ Il_1b + Il_1Ra + Il_2 + Il_4 +Il_6 +Il_7 +
+                Il_8 +Il_9 +
+                Il_10+Il_12_p70+Il_13+Il_15+Il_17+Eotaxin+
+                Fgf_Basic_44+G_Csf+                     
+                Gm_Csf+Ifn_g+Ip_10+Mcp_1_Mcaf+Mip_1a+Pdgf_Bb+
+                Mip_1b+Rantes+ Tnf_a+Vegf
+       | Death,
+       data=df_cyb_log,
+      extra.col=list(`P-value`=pvalue),
+     #  topclass="Rtable1-zebra", #三线表格式
+    #  overall="Total",
+       overall = FALSE,
+       render.continuous=dfc_render_cont,
+       render.categorical=dfc_render_cat
+       )
+t3_cyto_b
+
+
+write.table (t3_cyto_b , t3cyto_b , 
+             col.names = T, row.names=F, append= T, sep=',')
+```
+
+
+
+
+#Cytokine_CSF
+
+```{r outliers_CSF}
+# outlier detection and normalizing
+#Outlier Treament using random forest
+numeric_cols2<-names(df_cytoc)[sapply(df_cytoc, is.numeric)]
+numeric_data2<-df_cytoc[,names(df_cytoc)%in%numeric_cols2]
+Outlier_miss2<-as.data.frame(sapply(numeric_data2,outlierTreament))
+
+set.seed(123)
+Ozone_rf2<-missForest(Outlier_miss2)$ximp
+
+summary(df_cytoc$Il_6)
+summary(Ozone_rf2$Il_6)
+dim(Ozone_rf2)
+names(Ozone_rf2)
+```
+
+
+
+```{r density plot for all cytokine_csf}
+lapply(cyto_var, function(x) f_density(x, df=Ozone_rf2))
+
+```
+
+
+
+```{r df_cy_c_log}
+df_cy_c_log <- sapply(cyto_var,
+                     function(x) fit_tobit_log(x, 
+                                               df=Ozone_rf2),
+                    # simplify = FALSE,
+                     USE.NAMES = TRUE)%>% 
+              as.data.frame() 
+dim(df_cy_c_log)
+
+```
+
+
+
+```{r}
+df_cyc <- cbind(df_cy_c_log, df_cytoc$ID) %>% 
+  mutate(ID=df_cytoc$ID)
+
+df_cyc_log <- merge(df_cyc, 
+                dfc, 
+                by = "ID") 
+#str(df_cyc)
+dim(df_cyc_log)
+names(df_cyc_log)
+```
+
+
+
+
+#check il1b/il1ra ratio
+```{r  tobit regression}
+fit_tobit <- function(x,
+                            df){
+#  df = df_cyb1
+ min <- df %>% 
+  dplyr::select(!c(Death)) %>% 
+  select_if(is.numeric) %>% 
+  mutate(across(everything(), ~ if_else(. == 0, NA_real_, .))) %>%  
+  summarise(across(everything(), ~ min(., na.rm = TRUE)))
+ 
+ a <- which(names(df) %in%c(x))  
+ corre_factor <- min[a]/2
+ cor <- df[,c(x)] + corre_factor[, c(x)]
+  return(cor)  
+}
+```
+
+
+```{r}
+df_cy_b <- sapply(cyto_var,
+                  function(x) fit_tobit(x, df=df_cyb1),
+                     simplify = FALSE,
+                     USE.NAMES = TRUE) %>% 
+              as.data.frame() 
+
+df_cyb <- cbind(df_cy_b,
+                df_cyb1$Death) %>% 
+   mutate(Death = df_cyb1$Death)
+df_cyb <- df_cyb[c(1:27,29)]
+dim(df_cyb)
+head(df_cyb)
+
+
+Ozone_rf2$Death <- Ozone_rf2$If_Death
+df_cy_c <- sapply(cyto_var,
+                     function(x) fit_tobit(x, 
+                                          df=Ozone_rf2),
+                    # simplify = FALSE,
+                     USE.NAMES = TRUE)%>% 
+              as.data.frame() 
+dim(df_cy_c)
+
+df_cyc <- cbind(df_cy_c, df_cytoc$ID) %>% 
+  mutate(ID=df_cytoc$ID)
+
+df_cyc <- merge(df_cyc, 
+                dfc, 
+                by = "ID") 
+#str(df_cyc)
+dim(df_cyc)
+names(df_cyc)
+```
+
+
+```{r}
+vplot_b_raw <- lapply(cyto_var, cyb_vplot, data=df_cyb)
+
+print(vplot_b_raw)
+```
+
+
+```{r}
+vplot_c_raw <- lapply(cyto_var, cyb_vplot, data=df_cyc)
+
+print(vplot_c_raw)
+```
+
+
+```{r total raw data_blood/csf}
+# df_cyb1
+# Ozone_rf2
+vplotb_traw <- lapply(cyto_var, cyb_vplot, data=df_cyb1)
+print(vplotb_traw)
+
+
+Ozone_rf3 <- Ozone_rf2 %>% 
+mutate(Death = ifelse(If_Death == 1, "Died within 3 years",
+                        "Alive within 3 years"))
+Ozone_rf3$Death <- as.factor(Ozone_rf3$Death)
+vplotc_traw <- lapply(cyto_var, cyb_vplot, data=Ozone_rf3)
+print(vplotc_traw)
+```
+
+
+```{r}
+t.test(Il_1b~ Death, data = df_cyb1)
+t.test(Il_1Ra~ Death, data = df_cyb1)
+
+
+t.test(Il_1b~ Death, data = Ozone_rf3)
+t.test(Il_1Ra~ Death, data = Ozone_rf3)
+```
+
+
+```{r df_cyb1}
+df_cyb_r <- df_cyb1 %>%
+  mutate("il1b_ilra" = Il_1b/Il_1Ra,
+         "log_il1b_ilra" = log10(Il_1b/Il_1Ra))
+
+t.test(il1b_ilra~ Death, data = df_cyb_r)
+t.test(log_il1b_ilra~ Death, data = df_cyb_r)
+```
+
+
+```{r Ozone_rf3}
+Ozone_rf4 <- Ozone_rf3 %>%
+  mutate("il1b_ilra" = Il_1b/Il_1Ra,
+         "log_il1b_ilra" = log10(Il_1b/Il_1Ra))
+
+t.test(il1b_ilra~ Death, data = Ozone_rf4)
+t.test(log_il1b_ilra~ Death, data = Ozone_rf4)
+```
+
+
+
+
+```{r df_cyb_log1}
+df_cyb_log1 <- df_cyb_log %>%
+  mutate("il1_ilra" = Il_1b/Il_1Ra,
+         "il1_il6" = Il_1Ra/Il_6) 
+
+summary(df_cyb_log1$Il_1b)
+f_density(x =df_cyb_log1$Il_1b,
+          df= df_cyb_log1)
+
+
+df_cyb_log1 %>%
+  group_by(Death)   %>%
+  summarise(il1b_ilra=mean(il1_ilra),
+           # il6=mean(il1_il6),
+            # p1 = t.test(il1_ilra,group=Death)$p.value,
+            # p2=t.test(il1_il6,group=Death)$p.value,
+            .groups = "drop") 
+
+t.test(il1_ilra~ Death, data = df_cyb_log1)
+t.test(il1_il6~ Death, data = df_cyb_log1)
+summary(df_cyb_log1)
+
+
+variables <- names(df_cyb_log1)[c(1:27)] # don't use first the two names
+ttests <- lapply(variables, function(x) t.test(reformulate("Death", x), data = df_cyb_log1))
+ttests
+
+ttests_raw <- lapply(variables, function(x) t.test(reformulate("Death", x), data = df_cyb))
+ttests_raw
+```
+
+
+
+```{r df_cyb1}
+df_cyb1 <- df_cyb %>%
+  mutate("il1_ilra" = Il_1b/Il_1Ra,
+         "il1_il6" = Il_1Ra/Il_6) 
+
+#names(df_cyb1)
+###log(a/b)=loga-logb
+# df_cyb_log2 <- lapply(df_cyb1[29:30], log10) %>% 
+#   as.data.frame()
+# df_cyb_log2$Death <- df_cyb1$Death
+#str(df_cyb1)
+
+f_density(x =df_cyb1$il1_ilra,
+          df= df_cyb1)
+f_density(x =df_cyb_log1$il1_ilra,
+          df= df_cyb_log1)
+
+t.test(il1_ilra~ Death, data = df_cyb1)
+
+#t.test(il1_ilra~ Death, data = df_cyb_log2)
+
+
+
+t.test(il1_il6~ Death, data = df_cyb1)
+
+wilcox.test(il1_ilra~ Death, data = df_cyb1)
+
+df_cyb1 %>%
+  group_by(Death)   %>%
+  summarise(il1b=mean(il1_ilra),
+            il6=mean(il1_il6),
+            .groups = "drop") 
+
+summary(df_cyb_log1$il1_ilra)
+summary(df_cyb1$il1_ilra)
+```
+
+
+
+```{r}
+df_cyc_log1 <- df_cyc_log %>%
+  mutate("il1_ilra" = Il_1b/Il_1Ra,
+         "il1_il6" = Il_1Ra/Il_6) 
+#str(df_cyc_log1)
+
+
+t.test(il1_ilra~ Death, data = df_cyc_log1)
+t.test(il1_il6~ Death, data = df_cyc_log1)
+
+wilcox.test(il1_ilra~ Death, data = df_cyc_log1)
+
+df_cyc_log1 %>%
+  group_by(Death)   %>%
+  summarise(il1b=mean(il1_ilra),
+            il6=mean(il1_il6),
+            .groups = "drop")
+
+variablesc <- names(df_cyc_log1)[c(2:28)] # don't use first the two names
+ttestsc <- lapply(variablesc, function(x) t.test(reformulate("Death", x), data = df_cyc_log1))
+ttestsc
+ttestsc_raw <- lapply(variablesc, function(x) t.test(reformulate("Death", x), data = df_cyc))
+ttestsc_raw
+```
+
+
+```{r}
+df_cyc1 <- df_cyc %>%
+  mutate("il1_ilra" = Il_1b/Il_1Ra,
+         "il1_il6" = Il_1Ra/Il_6) 
+#str(df_cyc)
+f_density(x =df_cyc1$il1_ilra,
+          df= df_cyc1)
+f_density(x =df_cyc_log1$il1_ilra,
+          df= df_cyc_log1)
+
+
+
+t.test(il1_ilra~ Death, data = df_cyc1)
+
+
+t.test(il1_il6~ Death, data = df_cyc1)
+
+wilcox.test(il1_ilra~ Death, data = df_cyc1)
+
+df_cyc1 %>%
+  group_by(Death)   %>%
+  summarise(il1b=mean(il1_ilra),
+            il6=mean(il1_il6),
+            .groups = "drop")
+
+```
+
+
+```{r}
+f_density(x =Ozone_rf2$Il_6,
+          df= Ozone_rf2)
+
+f_density(x = df_cyc_log$Il_6,
+          df= df_cyc_log)
+
+f_density(x = Ozone_rf2$Vegf,
+          df= Ozone_rf2)
+
+f_density(x = df_cyc_log$Vegf,
+          df= df_cyc_log)
+
+f_density(x =Ozone_rf2$Il_10,
+          df= Ozone_rf2)
+
+f_density(x = df_cyc_log$Il_10,
+          df= df_cyc_log)
+```
+
+
+
+
+```{r function_Boxplot_csf}
+cy_vplot2 <- function(var ="Il_1Ra",
+                     data = df_cyc_log,
+                     group= "Death"
+                     ) {
+  pd <-  position_dodge(width = 0.5)
+  co <- c("#0C4B8E","#BF382A")
+     p <- ggboxplot(data, 
+                    x = group, 
+                    y = var,
+                    #fill = group, 
+                    color = group,
+                    size=1,
+                    notch = F,
+                    #alpha=0.8,
+                    width=0.5,
+                    outlier.shape = NA
+                    #position=pd
+                    )+
+       
+       geom_jitter(aes(colour = Death,
+                            fill = Death),
+                        position=position_jitter(width = 0.25, height = 0.5),
+                  size=7,
+                  alpha = 0.8
+              ) +
+        scale_color_manual(values = c( "#0C4B8E", "#BF382A"))+
+       stat_summary(fun.y = mean,
+               geom = "point",    
+               shape = 18, 
+               size = 4,
+               colour= co)+
+      #绘制箱线图 #设置填充的颜色
+  stat_boxplot(geom = "errorbar", # Error bars
+               width = 0.09,
+               size=1.1,
+               position=pd,
+               colour= co 
+               ) +    # Bars width
+    # scale_y_log10(limits = c(NA,NA))+
+       
+  
+   # geom_boxplot(notch = F, fatten = NA,
+   #             position = pd, colour = "white", fill = "white", 
+   #             outlier.colour = NA) +
+   #  geom_boxplot( aes(fill = group, 
+   #                color = "black"),
+   #                notch = F, lwd = 0.75, 
+   #                fatten = 0.6,
+   #                 position = pd
+   
+  theme_classic() +#背景变为白色
+  my_theme()
+
+ #  Add p-value
+  p+stat_compare_means(label = "p.signif",
+                       method = "t.test",      #"wilcox.test",
+                       size=8,
+                       label.x.npc = "middle")
+}
+
+
+
+```
+
+
+```{r Boxplot_CSF1}
+vplot_c <- lapply(cyto_var, cy_vplot2)
+#cy_vplot2("Il_6")
+```
+
+
+```{r Boxplot_CSF2}
+
+for (n in 1:length(vplot_c)) {
+  numeric_cols<-names(df_cytoc)[sapply(df_cytoc, is.numeric)]
+  # var_b <- names(df_cyb_f[2:28])
+  cyto_vp <- file.path(plot_dir)
+  #pdf(file=pca_plot, useDingbats = FALSE)
+   pdf(file=paste0(cyto_vp, 
+                   "/cyto_CSF/",
+                   numeric_cols[n], 
+                   ".pdf", sep=""),
+       useDingbats = FALSE,
+       width = 7, height = 6) 
+   # 可以设置图片的大小
+   print(vplot_c[n])   # 这里一定要print()出来。或者直接plot()出来，否则pdf是空的
+   dev.off()
+}
+
+```
+
+
+
+```{r}
+t4cy_c <- file.path(plot_dir,"t4_cyto_c.csv")
+
+t4_cyto_c <-  table1(~ Il_1b + Il_1Ra + Il_2 + Il_4 +
+                     Il_6 +Il_7 +Il_8 +Il_9 +
+               Il_10+Il_12_p70+Il_13+Il_15+Il_17+
+                 Eotaxin+Fgf_Basic_44+G_Csf+                     
+                 Gm_Csf+Ifn_g+Ip_10+Mcp_1_Mcaf+Mip_1a+
+                 Pdgf_Bb+Mip_1b+Rantes+ Tnf_a+Vegf
+       | Death,
+       data=df_cyc_log,
+      extra.col=list(`P-value`=pvalue),
+     #  topclass="Rtable1-zebra", #三线表格式
+    #  overall="Total",
+       overall = FALSE,
+       render.continuous=dfc_render_cont,
+       render.categorical=dfc_render_cat
+       )
+t4_cyto_c
+write.table (t4_cyto_c , t4cy_c , 
+             col.names = T, row.names=F, append= T, sep=',')
+```
+
+
+#Dynamic after treatment
+###Comparation table
+```{r}
+ t5 <-  table1(~ Azole + Polyene + flucytosine + drug_treatment+### 真菌治疗
+                 Lateral_ventricular_drainage 
+              | Death,
+       data=dfc,
+      extra.col=list(`P-value`=pvalue),
+     #  topclass="Rtable1-zebra", #三线表格式
+    #  overall="Total",
+      overall = FALSE,
+       render.continuous=dfc_render_cont,
+       render.categorical=dfc_render_cat
+       )
+t5
+
+
+```
+
+
+```{r}
+
+hiv_cd4_line <- df_fo_f %>% 
+  dplyr::select(c("baseline_cd4", "t1_cd4", "t2_cd4", "t3_cd4","t4_cd4",
+    "harrt_drug_1","Death" )) %>% 
+  filter(as.factor(harrt_drug_1)!="NA")
+```
+
+
+```{r}
+hiv_cd4_line[hiv_cd4_line == "Unavailable"] <- "-1"
+
+hiv_cd4_line[is.na(hiv_cd4_line)] <- ""
+```
+
+
+```{r}
+str(hiv_cd4_line)
+
+hiv_cd4_line$t1_cd4 <- as.numeric(hiv_cd4_line$t1_cd4)
+hiv_cd4_line$t2_cd4 <- as.numeric(hiv_cd4_line$t2_cd4)
+hiv_cd4_line$t3_cd4 <- as.numeric(hiv_cd4_line$t3_cd4)
+hiv_cd4_line$t4_cd4 <- as.numeric(hiv_cd4_line$t4_cd4)
+hiv_cd4_line$baseline_cd4 <- as.numeric(hiv_cd4_line$baseline_cd4)
+
+
+str(hiv_cd4_line)
+hiv_cd4_line[is.na(hiv_cd4_line)] <- ""
+head(hiv_cd4_line)
+```
+
+
+```{r}
+#summary(as.factor(hiv_cd4_line1$harrt_drug_1))
+# create a vector with letters in the desired order
+h_or <- c("NRTIs+NRTIs+NNRTIs", "NRTIs+NRTIs+INSTIs", "Others", "-1")
+
+hiv_cd4_line1 <- hiv_cd4_line %>% 
+  rownames_to_column() %>% 
+  rename(t0  = baseline_cd4,
+         t1 = t1_cd4,
+         t2 = t2_cd4,
+         t3 = t3_cd4,
+         t4 = t4_cd4) %>% 
+  arrange(sapply(harrt_drug_1, 
+                 function(x) which(x == h_or))) %>% 
+  melt(id.vars = c("harrt_drug_1", "rowname", "Death")) %>% 
+  rename(time = variable,
+         CD4_counts = value,
+         patient = rowname) 
+  
+
+head(hiv_cd4_line1)
+```
+
+
+```{r}
+hiv_cd4_line1$CD4_counts <- as.numeric(hiv_cd4_line1$CD4_counts)
+hiv_cd4_line1$harrt_drug_1 <- as.factor(hiv_cd4_line1$harrt_drug_1)
+hiv_cd4_line1$time <- as.factor(hiv_cd4_line1$time)
+```
+
+
+```{r}
+summary(as.numeric(hiv_cd4_line1$CD4_counts))
+```
+
+
+
+```{r cd4}
+pline_cd4 <- file.path(plot_dir,
+                 "p_line_cd4.pdf")
+
+p_line_cd4 <- hiv_cd4_line1 %>%
+  ggplot( aes(x=time, 
+              y=CD4_counts,
+              group = patient,
+              color = Death)) +
+    geom_line(show.legend = FALSE) +
+  facet_wrap(. ~  harrt_drug_1  , ncol = 2)+
+  scale_y_continuous(breaks = seq(0, 500, by=100), 
+                     limits = c(-1, 500),
+                     expand = c(-1,NA)) +
+  geom_hline(yintercept = 350, 
+             linetype = "dashed", 
+             color = "#2ca25f")+
+   scale_color_manual(values = c( "#0C4B8E", "#BF382A"))+
+   scale_x_discrete(expand = c(-1.5, 6))+
+  theme_bw()+
+  theme(strip.background = element_blank( ),
+        panel.grid.major = element_line(color = "grey",
+                                       size = .2,
+                                       linetype = "dotted"))
+
+p_line_cd4
+
+ggsave(pline_cd4, p_line_cd4, width = 10, height = 5)
+```
+
+
+
+```{r}
+hiv_rna <- df_fo_f %>% 
+  dplyr::select(c("baseline_hiv_rna", 
+                  "d1_hiv_rna", "d2_hiv_rna",
+                  "d3_hiv_rna","d4_hiv_rna",
+                  "harrt_drug_1","Death" )) %>% 
+  filter(as.factor(harrt_drug_1)!="NA")
+
+dim(hiv_rna)
+head(hiv_rna)
+```
+
+###
+```{r }
+
+#hiv_rna$baseline_hiv_rna <- as.numeric(hiv_rna$baseline_hiv_rna)
+
+hiv_rna1 <- hiv_rna
+hiv_rna[,1] <- as.numeric(sub("×10^", "e", hiv_rna[,1], fixed = TRUE))
+
+# hiv_rna1 <- hiv_rna %>% 
+#   mutate(across('baseline_hiv_rna', str_replace, "×10^", "e"))
+#  mutate(across('baseline_hiv_rna', str_replace, "×", "*"))
+#  mutate(across('baseline_hiv_rna', str_replace, "<", ""))
+
+
+#3.24*10^5?
+#3.24×10^5
+#324000
+
+```
+
+
+
+```{r}
+hiv_rna1$baseline_hiv_rna <- as.numeric(hiv_rna1$baseline_hiv_rna)
+str(hiv_rna1$baseline_hiv_rna)
+```
+
+
+
+```{r}
+str(hiv_rna)
+```
+
+
+```{r}
+hiv_rna$baseline_hiv_rna <- as.numeric(iconv(hiv_rna$baseline_hiv_rna, 
+                                             'utf-8', 'ascii', sub=''))
+
+```
+
+
+
+```{r}
+hiv_rna$d1_hiv_rna   <- as.numeric( hiv_rna$d1_hiv_rna  )
+hiv_rna$d2_hiv_rna   <- as.numeric( hiv_rna$d2_hiv_rna  )
+hiv_rna$d3_hiv_rna   <- as.numeric( hiv_rna$d3_hiv_rna  )
+hiv_rna$d4_hiv_rna   <- as.numeric( hiv_rna$d4_hiv_rna  )
+
+#round(hiv_rna$baseline_hiv_rna, 3)
+str(hiv_rna)
+```
+
+
+```{r}
+hiv_rna[hiv_rna == "Unavailable"] <- "-1"
+
+hiv_rna[is.na(hiv_rna)] <- ""
+```
+
+
+```{r}
+str(hiv_rna)
+hiv_rna[is.na(hiv_rna)] <- ""
+head(hiv_rna)
+```
+
+
+```{r}
+#summary(as.factor(hiv_cd4_line1$harrt_drug_1))
+# create a vector with letters in the desired order
+h_or <- c("NRTIs+NRTIs+NNRTIs", "NRTIs+NRTIs+INSTIs", "Others", "-1")
+
+hiv_rna_line <- hiv_rna %>% 
+  rownames_to_column() %>% 
+  rename(t0  = baseline_hiv_rna,
+         t1 = d1_hiv_rna,
+         t2 = d2_hiv_rna,
+         t3 = d3_hiv_rna,
+         t4 = d4_hiv_rna) %>% 
+  arrange(sapply(harrt_drug_1, 
+                 function(x) which(x == h_or))) %>% 
+  melt(id.vars = c("harrt_drug_1", "rowname", "Death")) %>% 
+  rename(time = variable,
+         rna = value,
+         patient = rowname) 
+```
+
+
+```{r}
+
+head(hiv_rna_line)
+```
+
+
+
+```{r}
+hiv_rna_line$rna <- as.numeric(hiv_rna_line$rna)
+hiv_rna_line$harrt_drug_1 <- as.factor(hiv_rna_line$harrt_drug_1)
+hiv_rna_line$time <- as.factor(hiv_rna_line$time)
+summary(as.numeric(hiv_rna_line$rna))
+```
+
+```{r rna}
+pline_rna <- file.path(plot_dir,
+                 "p_line_rna.pdf")
+
+p_line_rna <- hiv_rna_line %>%
+  ggplot( aes(x=time, 
+              y=rna,
+              group = patient,
+              color = Death)) +
+    geom_line(show.legend = FALSE) +
+  facet_wrap(. ~  harrt_drug_1  , ncol = 2)+
+  scale_y_continuous(breaks = seq(0, 300, by=100), 
+                     limits = c(-1, 300),
+                     expand = c(-1,NA)) +
+  geom_hline(yintercept=50, linetype="dashed", color = "#2ca25f")+
+   scale_color_manual(values = c( "#0C4B8E", "#BF382A"))+
+   scale_x_discrete(expand = c(-1.5, 6))+
+  theme_bw()+
+  theme(strip.background = element_blank(),
+        panel.grid.major = element_line(color = "grey",
+                                       size = .2,
+                                       linetype = "dotted"))
+
+p_line_rna
+
+
+ggsave(pline_rna, p_line_rna, width = 10, height = 5)
+```
+
+
+
+###Alluvial diagram 
+```{r}
+hiv_cd4 <- df_fo_f %>% 
+  dplyr::select(c(
+           #"ID",
+           "baseline_cd4_classfication", 
+           "harrt_drug_1",
+            "t1_cd4_classfication",
+            "t2_cd4_classfication",    
+            "t3_cd4_classfication",
+            "t4_cd4_classfication",
+           "Death")) %>% 
+  filter(as.factor(harrt_drug_1)!="NA")
+
+summary(as.factor(hiv_cd4$harrt_drug_1))
+
+dim(hiv_cd4)          
+# df_u_f$HARRT.x <- as.factor(df_fu_f$HARRT.x)
+# df_fu_f$HARRT.y <- as.factor(df_fu_f$HARRT.y)
+#names(df_fu_f) <- str_replace_all(names(df_fu_f), "-", "_")
+ 
+```
+
+
+
+```{r}
+hiv_rnac <- df_fo_f %>% 
+  dplyr::select(c(
+           #"ID",
+           "baseline_hiv_rna classfication",
+           "harrt_drug_1",
+           "d1_hiv_rna classfication",      
+           "d2_hiv_rna classfication",    
+           "d3_hiv_rna classfication",      
+           "d4_hiv_rna classfication",
+           "Death")) %>% 
+  filter(as.factor(harrt_drug_1)!="NA")
+
+dim(hiv_rna)          
+
+```
+
+
+
+```{r}
+hivf <- hiv_cd4 %>% 
+  clean_names() %>% 
+  mutate(across(everything(), ~ifelse(.=="", NA, as.character(.)))) %>% 
+  mutate_if(is.character, ~replace_na(.,"")) 
+names(hivf)
+hivf[hivf =="" | hivf ==" "] <- "Missing" 
+hivf[hivf =="≥410"] <- "[410:1590]" 
+head(hivf)
+```
+
+
+
+```{r}
+dim(hivf)
+
+# category_order <-  c("[0,50)", "[50,200)","[200,410)", "[410,1590]",
+#                      "Missing", "Unavailable") 
+
+hivf1 <- lapply(hivf, as.factor) %>% 
+  # lapply(.,sort,decreasing=TRUE) %>% 
+    as.data.frame() 
+   # arrange(., factor(t4_cd4_classfication, levels = category_order))
+
+head(hivf1,10)
+dim(hivf1)
+
+hivf2 <- as.data.frame(table(hivf1)) 
+#levels(hivf2$t3_cd4_classfication)
+
+##动态图死亡组数据不完整呈现
+
+```
+
+
+
+```{r}
+#检查数据是否符合要求；
+is_alluvia_form(hivf2,
+                weight ="Freq")
+
+# 转成长数据格式；
+# axis (key), stratum (value), and alluvium (identifying) 
+
+hivf_l <- to_lodes_form(hivf2,
+                           # key ="x", 
+                           # value = "stratum", 
+                           id = "alluvium",
+                           axes =1:6
+                           ) 
+
+
+
+#检查转换后的数据是否符合作图要求；
+dim(hivf_l)
+head(hivf_l,12)
+
+is_lodes_form(hivf_l,
+              key = "x",
+              value = "stratum",
+              id = "alluvium",
+              weight ="Freq")
+```
+
+
+```{r}
+bar_missing(hivf_l)
+
+```
+
+
+```{r}
+color_b <- c("#b5cee9","#5486c9","#79a7cd","#edecf6")
+color_time <- c("#EA5F40", "#FFDB6A", "#FFA658","#4DAF4A",
+                 "grey","#2e4e9e", '#BEAED4')
+color_d <- c('#6181BD', "#BF382A")
+```
+
+
+
+```{r}
+# "#dce3f3"
+# color_b <- c("#a81e32","#FC9C8E", '#F34800',"#dce3f3")
+# color_time <- c('#8DD3C7','#FDC086','#BEBADA', '#4DAF4A', '#CCEBC5',"#ebd0d7", '#BEAED4')
+# color_d <- c('#6181BD', "#BF382A")
+# 
+# "#a81e32","#FC9C8E", '#F34800'"#ebd0d7""#dce3f3",'#CCEBC5'
+# , ，，
+# '#8DD3C7','#FDC086','#BEBADA', "#009C8E"
+# "#FC9C8E", "#FBD6A2", "#B0D7DC", "#C8B3A2"
+# "#c7c7c7"
+# '#FF7F00','#FCCDE5' "#fae2dc",
+# ,	"#ACEDD9",		"#017D6F"
+# "#FBD6A2",	"#46CDD0",	"#OAAF88",  '#E41A1C',
+# "#B0D7DC",	,		"#8AD088"
+# "#C8B3A2",	"#47476D",		"#F5DAAB",
+# 
+# "#ee7319"，"#d0342"6"，"#b21d30"，
+# 
+# , , , '#66C2A5','#E41A1C',"#00abef", '#FFFF33', "grey",
+#              '#8DD3C7' , '#FFFFB3',  '#CCEBC5'
+#    '#FFFF99',  '#F0027F', '#64A10E', ,'#CCEBC5'  '#c7475b','#FFED6F','#FDB462''#FFFFB3',
+# '#A65628', , , '#FB8072', '#B3DE69', ,'#B3DE69',
+# , '#984EA3', , , '#FF00FF', '#FDB462','#FF7F00',,  '#FCCDE5', '#4DAF4A','#80B1D3' "#3E84A6" '#BC80BD''#377EB8','#386CB0',
+
+```
+
+
+
+```{r}
+
+p1p <- file.path(plot_dir,
+                 "p1p.pdf")
+
+p1 <-
+  ggplot(hivf_l,
+       aes(x = x, 
+           y = Freq,
+           stratum =stratum, 
+           alluvium = alluvium,
+          fill = stratum,
+           label = stratum
+           )) +
+ scale_x_discrete(expand = c(0.1, 0.1)) +
+  
+ geom_flow( 
+            width = 0.2, 
+           knot.pos = 0.1,
+           decreasing = TRUE
+          # aes.bind = TRUE
+           ) +
+  geom_stratum(decreasing = TRUE,
+                color="#0F1423",
+              width = 0.25)+
+  # geom_alluvium(aes(fill = x),
+  #              width = 0.1, 
+  #              knot.pos = 0.1, 
+  #              reverse = F)+
+  # geom_line(stat = "alluvium") +
+ geom_text(stat = "stratum", 
+           size =1.5,
+          # fontface="bold",
+           color="black",
+          decreasing = TRUE) +
+ # geom_jitter(y="Freq")+
+ scale_fill_manual(values = c(color_b,
+                              color_time, 
+                              color_b,
+                              color_b,
+                              color_b,
+                              color_d))+
+ xlab("") + 
+ ylab("") +
+# ylim(c(0,55))+
+ facet_wrap(~death ) +
+ my_theme()+
+  theme(
+  legend.title = element_text(color = "blue", size = 8),
+  legend.text = element_text(color = "red", size = 6)
+  )
+
+  # axis.title.x = element_text(
+  #     angle = 30)
+
+#  guides(fill = FALSE)
+# 
+# 
+# geom_alluvium(aes(fill = harrt_y),
+#                width = 0.1, 
+#                knot.pos = 0.1, 
+#                reverse = F)+
+#在这里，将所有连线的颜色按 treatment 赋值
+  # geom_flow(aes(fill = harrt_y),
+  #               width = 0.1,
+  #               knot.pos = 0.1, reverse = F)+
+#    scale_x_discrete(
+#             limits = c("Treatment","Baseline","T1", "Death"),
+#             expand = c(.1, .1))+
+#   scale_y_continuous(expand = c(0, 0)) +
+# # #类似堆叠柱形图  
+#    geom_stratum(alpha=0.5)+  
+#   scale_fill_manual(values = color_tre)
+
+p1
+
+#dev.off()
+
+ggsave(p1p, p1, width = 10, height = 5)
+```
+
+
+```{r   test}
+#检查数据是否符合要求；
+is_alluvia_form(hivf2,
+                weight ="Freq")
+
+# 转成长数据格式；
+# axis (key), stratum (value), and alluvium (identifying) 
+
+hivf_l <- to_lodes_form(hivf2,
+                           # key ="x", 
+                           # value = "stratum", 
+                           id = "alluvium",
+                           axes =c(1, 3:7)
+                           ) 
+
+
+
+#检查转换后的数据是否符合作图要求；
+dim(hivf_l)
+head(hivf_l,12)
+
+is_lodes_form(hivf_l,
+              key = "x",
+              value = "stratum",
+              id = "alluvium",
+              weight ="Freq")
+```
+
+
+```{r}
+bar_missing(hivf_l)
+
+```
+
+
+```{r}
+color_b <- c("#b5cee9", "#3E84A6","#5486c9","#edecf6")
+color_time <- c("grey","#2e4e9e", "#79a7cd", "#BF382A")
+color_d <- c("#EA5F40", "#FFDB6A", "#FFA658","#4DAF4A" )
+```
+
+
+
+```{r p1_tr}
+p1p <- file.path(plot_dir,
+                 "p1p.pdf")
+
+p1 <-
+  ggplot(hivf_l,
+       aes(x = x, 
+           y = Freq,
+           stratum =stratum, 
+           alluvium = alluvium,
+           fill = stratum, 
+           #label = stratum
+           )) +
+ scale_x_discrete(expand = c(0.1, 0.1)) +
+ geom_flow( 
+ #  aes(fill = ""),
+            width = 0.2, 
+           knot.pos = 0.1,
+           decreasing = TRUE) +
+  # geom_alluvium(aes(fill = x),
+  #              width = 0.1, 
+  #              knot.pos = 0.1, 
+  #              reverse = F)+
+  # geom_line(stat = "alluvium") +
+   geom_stratum(
+              color="#0F1423",
+              width = 0.2,
+              decreasing = TRUE) + #alpha = 1,
+ # geom_text(stat = "stratum", 
+ #           size =1.5,
+ #          # fontface="bold",
+ #           color="black",
+ #          decreasing = TRUE) +
+ # geom_jitter(y="Freq")+
+ scale_fill_manual(values = c(color_b,
+                              color_time, 
+                              color_b,
+                              color_b,
+                              color_b,
+                              color_d))+
+ xlab("") + 
+ ylab("") +
+# ylim(c(0,55))+
+ facet_wrap(~harrt_drug_1 ) +
+ my_theme()+
+  theme(
+  legend.title = element_text(color = "blue", size = 8),
+  legend.text = element_text(color = "red", size = 6)
+  )
+
+  # axis.title.x = element_text(
+  #     angle = 30)
+
+#  guides(fill = FALSE)
+# 
+# 
+# geom_alluvium(aes(fill = harrt_y),
+#                width = 0.1, 
+#                knot.pos = 0.1, 
+#                reverse = F)+
+#在这里，将所有连线的颜色按 treatment 赋值
+  # geom_flow(aes(fill = harrt_y),
+  #               width = 0.1,
+  #               knot.pos = 0.1, reverse = F)+
+#    scale_x_discrete(
+#             limits = c("Treatment","Baseline","T1", "Death"),
+#             expand = c(.1, .1))+
+#   scale_y_continuous(expand = c(0, 0)) +
+# # #类似堆叠柱形图  
+#    geom_stratum(alpha=0.5)+  
+#   scale_fill_manual(values = color_tre)
+
+p1
+
+#dev.off()
+ggsave(p1p, p1, width = 10, height = 5)
+
+
+```
+
+
+
+```{r HIV_rna}
+# df_u_f$HARRT.x <- as.factor(df_fu_f$HARRT.x)
+# df_fu_f$HARRT.y <- as.factor(df_fu_f$HARRT.y)
+#names(df_fu_f) <- str_replace_all(names(df_fu_f), "-", "_")
+ 
+hivf_rna <- hiv_rnac %>% 
+  clean_names() %>% 
+  mutate(across(everything(), ~ifelse(.=="", NA, as.character(.)))) %>% 
+  mutate_if(is.character, ~replace_na(.,"")) 
+
+summary(hivf_rna)
+hivf_rna[hivf_rna =="" | hivf_rna ==" "] <- "Missing" 
+
+# hivf[hivf =="≥410"] <- "[410:1590]" 
+# head(hivf)
+# names(df_fo_f)
+# test <- df_fo_f[,c(174,176,178,180,182)]
+# test <- lapply(test, as.factor) %>% 
+#   as.data.frame()
+# summary(test)
+
+hivf_rna1 <- lapply(hivf_rna, as.factor) %>% 
+   # lapply(.,sort,decreasing=TRUE) %>% 
+    as.data.frame()
+head(hivf_rna1,10)
+dim(hivf_rna1)
+
+hivf_rna2 <- as.data.frame(table(hivf_rna1))
+head(hivf_rna2,20)
+dim(hivf_rna2)
+
+summary(as.factor(hivf_rna2$Freq))
+# 改[50,200]
+```
+
+
+```{r}
+#检查数据是否符合要求；
+is_alluvia_form(hivf_rna2,
+                weight ="Freq")
+
+# 转成长数据格式；
+# axis (key), stratum (value), and alluvium (identifying) 
+hivf_rna_l <- to_lodes_form(hivf_rna2,
+                           # key ="x", 
+                           # value = "stratum", 
+                           id = "alluvium",
+                           axes =c(1,3:7)
+                           )
+
+#检查转换后的数据是否符合作图要求；
+dim(hivf_rna_l)
+head(hivf_rna_l,
+     12)
+
+is_lodes_form(hivf_rna_l,
+              key = "x",
+              value = "stratum",
+              id = "alluvium",
+              weight ="Freq")
+```
+
+
+```{r}
+bar_missing(hivf_rna_l)
+
+```
+
+
+```{r}
+# color_b1 <- c("#ce93bf","#d9cee4", "#7b3a7f")
+# color_time1 <- c("#edecf6","#EA5F40", "#FFDB6A", "#FFA658","#4DAF4A",
+#              "grey", "#aaa0cd")
+# color_d1 <- c('#6181BD', "#BF382A")
+
+```
+
+
+```{r}
+
+# "#ab559d",
+# "#ce93bf",,"#ba79b1""#d9cee4" "#ba79b1"
+# '#BEAED4'"#dcc7e1"
+# "#2e4e9e",
+# 
+# 
+# "#8e8ec4","#7d5284", "#7b3a7f""#EA5F40", "#FFDB6A", "#FFA658","#4DAF4A",
+# "#b5cee9","#5486c9","#79a7cd","#edecf6"
+# color_b1 <- c( "grey", '#FDC086', '#FF7F00', '#E41A1C')   "#8b75a6", 
+# 
+# color_time1 <- c('#BEBADA', '#8DD3C7','#FFFF33','#4DAF4A')
+# 
+# color_d1 <- c('#6181BD', "#BF382A" )
+
+# 
+# , '#F34800', , '#66C2A5','#E41A1C',"#00abef", '#FFFF33', "grey",
+#              '#8DD3C7' , '#FFFFB3', '#FCCDE5', '#CCEBC5'
+#   '#BEAED4',  '#FFFF99',  '#F0027F', '#64A10E', ,'#CCEBC5' '#CCEBC5' '#c7475b','#FFED6F','#FDB462'
+# '#A65628', , , '#FB8072', '#B3DE69', ,
+# , '#984EA3', , , '#FF00FF', '#FDB462','#FF7F00',, '#FFFFB3', '#FCCDE5', '#4DAF4A','#80B1D3'  '#BC80BD''#377EB8','#386CB0',
+
+```
+
+
+
+```{r }
+# p2p <- file.path(plot_dir,
+#                  "p2p.pdf")
+# 
+# p2 <-
+#   ggplot(hivf_rna_l,
+#        aes(x = x, 
+#            y = Freq,
+#            stratum =stratum, 
+#            alluvium = alluvium,
+#            fill = stratum,
+#           label = stratum
+#            )) +
+#  scale_x_discrete(expand = c(0.1, 0.1)) +
+#  geom_flow( 
+#  #  aes(fill = ""),
+#             width = 0.2, 
+#            knot.pos = 0.1,
+#             decreasing = TRUE) +
+#   # geom_alluvium(aes(fill = x),
+#   #              width = 0.1, 
+#   #              knot.pos = 0.1, 
+#   #              reverse = F)+
+#   # geom_line(stat = "alluvium") +
+#    geom_stratum(alpha =0.8,
+#               color="#0F1423",
+#               width = 0.2,
+#                decreasing = TRUE) +
+#  geom_text(stat = "stratum",
+#            size =1.5,
+#           # fontface="bold",
+#            color="black",
+#            decreasing = TRUE) +
+#  # geom_jitter(y="Freq")+
+#  scale_fill_manual(values = c(color_b1,
+#                               color_time1, 
+#                               color_b1,
+#                               color_b1,
+#                               color_b1))+
+#  xlab("") + 
+#  ylab("") +
+#  facet_wrap(~death ) +
+#  my_theme()+
+#   theme(
+#   legend.title = element_text(color = "blue", size = 8),
+#   legend.text = element_text(color = "red", size = 6)
+#   )
+# 
+# 
+# #  guides(fill = FALSE)
+# # 
+# # 
+# # geom_alluvium(aes(fill = harrt_y),
+# #                width = 0.1, 
+# #                knot.pos = 0.1, 
+# #                reverse = F)+
+# #在这里，将所有连线的颜色按 treatment 赋值
+#   # geom_flow(aes(fill = harrt_y),
+#   #               width = 0.1,
+#   #               knot.pos = 0.1, reverse = F)+
+# #    scale_x_discrete(
+# #             limits = c("Treatment","Baseline","T1", "Death"),
+# #             expand = c(.1, .1))+
+# #   scale_y_continuous(expand = c(0, 0)) +
+# # # #类似堆叠柱形图  
+# #    geom_stratum(alpha=0.5)+  
+# #   scale_fill_manual(values = color_tre)
+# 
+# p2
+# 
+# #dev.off()
+# ggsave(p2p, p2, width = 10, height = 5)
+```
+
+
+```{r}
+color_b1 <- c("#ce93bf","#d9cee4", "#7b3a7f","#edecf6")
+color_time1 <- c("#aaa0cd","grey",'#6181BD', "#BF382A" )
+color_d1 <- c( "#EA5F40", "#FFDB6A", "#FFA658","#4DAF4A")
+
+```
+
+
+
+
+```{r p2_tr}
+p2p <- file.path(plot_dir,
+                 "p2p.pdf")
+
+p2 <-
+  ggplot(hivf_rna_l,
+       aes(x = x, 
+           y = Freq,
+           stratum =stratum, 
+           alluvium = alluvium,
+           fill = stratum
+           # label = stratum
+           )) +
+ scale_x_discrete(expand = c(0.1, 0.1)) +
+ geom_flow( 
+ #  aes(fill = ""),
+            width = 0.2, 
+           knot.pos = 0.1,
+            decreasing = TRUE) +
+  # geom_alluvium(aes(fill = x),
+  #              width = 0.1, 
+  #              knot.pos = 0.1, 
+  #              reverse = F)+
+  # geom_line(stat = "alluvium") +
+   geom_stratum(alpha =0.8,
+              color="#0F1423",
+              width = 0.2,
+               decreasing = TRUE) +
+ # geom_text(stat = "stratum", 
+ #           size =1.5,
+ #          # fontface="bold",
+ #           color="black",
+ #           decreasing = TRUE) +
+ # geom_jitter(y="Freq")+
+ scale_fill_manual(values = c(color_b1,
+                              color_time1, 
+                              color_b1,
+                              color_b1,
+                              color_b1))+
+ xlab("") + 
+ ylab("") +
+ facet_wrap(~harrt_drug_1 ) +
+ my_theme()+
+  theme(
+  legend.title = element_text(color = "blue", size = 8),
+  legend.text = element_text(color = "red", size = 6)
+  )
+
+
+#  guides(fill = FALSE)
+# 
+# 
+# geom_alluvium(aes(fill = harrt_y),
+#                width = 0.1, 
+#                knot.pos = 0.1, 
+#                reverse = F)+
+#在这里，将所有连线的颜色按 treatment 赋值
+  # geom_flow(aes(fill = harrt_y),
+  #               width = 0.1,
+  #               knot.pos = 0.1, reverse = F)+
+#    scale_x_discrete(
+#             limits = c("Treatment","Baseline","T1", "Death"),
+#             expand = c(.1, .1))+
+#   scale_y_continuous(expand = c(0, 0)) +
+# # #类似堆叠柱形图  
+#    geom_stratum(alpha=0.5)+  
+#   scale_fill_manual(values = color_tre)
+
+p2
+
+#dev.off()
+ggsave(p2p, p2, width = 10, height = 5)
+```
+
+
+
+
+
+## Draw dumbbell plot among death and alive
+```{r}
+tr_db <- file.path(data_dir, 
+                 "20230220dumbbell.xlsx")
+tr_db <- read_excel(tr_db,
+                    col_names = TRUE)
+colnames(tr_db)[1] <- "Time"
+
+tr_db <- tr_db %>% 
+  mutate(diff1 = round(Alive_Treatment_1 - Death_Treatment_1, 3 )) %>% 
+  mutate(diff2 = round(Alive_Treatment_2 - Death_Treatment_2,3))
+
+head(tr_db)
+names(tr_db)
+summary(as.factor(tr_db$Time))
+
+```
+
+
+```{r}
+blue <- "#0C4B8E"
+red <- "#BF382A"
+  
+# we only want the first line values with "%" symbols (to avoid chart junk)
+percent_first <- function(x) {
+  x <- sprintf("%d%%", round(x*100))
+  x[2:length(x)] <- sub("%$", "", x[2:length(x)])
+  x
+}
+
+```
+
+
+```{r}
+p3p <- file.path(plot_dir,
+                 "cm_tr1.pdf")
+p3 <- ggplot()+
+   geom_segment(data=tr_db,
+                aes(y=Time,
+                    yend=Time,
+                    x=0, xend=0.5),
+                color="#b2b2b2",
+                size=0.15
+                )+
+    theme_gray()+
+    geom_dumbbell(data=tr_db,
+              aes(y=Time,
+                  x=Alive_Treatment_1,
+                  xend=Death_Treatment_1),
+                  size=1.5, color="#b2b2b2",  ##b2b2b2
+                  size_x=3, size_xend = 3,
+                  colour_x = blue,
+                  colour_xend = red)+
+    geom_text(data=filter(tr_db,
+                          Time=="T5_CSF culture"),
+          aes(x=Alive_Treatment_1,
+              y=Time,
+              label="Alive"),
+              color=blue,
+              size=3, vjust=-1.5,
+              fontface="bold"
+          #family="Lato"
+          ) +
+    geom_text(data=filter(tr_db,
+                          Time=="T5_CSF culture"),
+          aes(x=Death_Treatment_1,
+              y=Time,
+              label="Death"),
+              color=red,
+              size=3, vjust=-1.5,
+              fontface="bold"
+              #family="Lato"
+          )+
+    geom_text(data=tr_db,
+            aes(x=Alive_Treatment_1,
+                y=Time,
+                label=percent_first(Alive_Treatment_1)
+                ),
+               color=blue,
+               size=2.75,
+               vjust=2
+              #family="Lato"
+        ) +
+     geom_text(data=tr_db,
+            aes(x=Death_Treatment_1,
+                y=Time,
+                label=percent_first(Death_Treatment_1)
+                ),
+                color=red,
+                size=2.75,
+                vjust=2
+    # family="Lato"
+             )+
+     geom_rect(data=tr_db,
+               aes(xmin=.5, xmax=.6, ymin=-Inf, ymax=Inf), fill="grey")+
+    geom_text(data=tr_db,
+               aes(label=paste0(diff1*100, "%"),
+                   y=Time, x=.55), fontface="bold", size=3,
+               #family="Lato"
+               ) +
+     geom_text(data=filter(tr_db,
+                           Time=="T5_CSF culture"),
+               aes(x=.55,
+                   y=Time,
+                   label="Difference"),
+               color="black", size=3.1, vjust=-2, fontface="bold",
+               #family="Lato"
+                ) +
+      #scale_x_continuous(expand=c(0,0), limits=c(0, .625))+
+      scale_y_discrete(expand=c(0.1,0))
+
+
+p3
+
+#dev.off()
+ggsave(p3p, p3, width = 10, height = 5)
+
+
+```
+
+
+```{r}
+p4p <- file.path(plot_dir,
+                 "cm_tr2.pdf")
+p4 <- ggplot()+
+   geom_segment(data=tr_db,
+                aes(y=Time, 
+                    yend=Time, 
+                    x=0, xend=0.5), 
+                color="#b2b2b2",
+                size=0.15
+                )+
+    theme_gray()+
+    geom_dumbbell(data=tr_db, 
+              aes(y=Time, 
+                  x=Alive_Treatment_2, 
+                  xend=Death_Treatment_2),
+                  size=1.5, color="#b2b2b2", 
+                  size_x=3, size_xend = 3,
+                  colour_x = blue, 
+                  colour_xend = red)+
+    geom_text(data=filter(tr_db, 
+                          Time=="T5_CSF culture"),
+          aes(x=Alive_Treatment_2, 
+              y=Time, 
+              label="Alive"),
+              color=blue, 
+              size=3, vjust=-1.5, 
+              fontface="bold"
+          #family="Lato"
+          ) +
+    geom_text(data=filter(tr_db, 
+                          Time=="T5_CSF culture"),
+          aes(x=Death_Treatment_2,
+              y=Time,
+              label="Death"),
+              color=red, 
+              size=3, vjust=-1.5, 
+              fontface="bold"
+              #family="Lato"
+          )+
+    geom_text(data=tr_db,
+            aes(x=Alive_Treatment_2,
+                y=Time,
+                label=percent_first(Alive_Treatment_2)
+                ),
+               color=blue,
+               size=2.75,
+               vjust=2
+              #family="Lato"
+        ) +
+     geom_text(data=tr_db,
+            aes(x=Death_Treatment_2,
+                y=Time,
+                label=percent_first(Death_Treatment_2)
+                ),
+                color=red,
+                size=2.75,
+                vjust=2
+    # family="Lato"
+             )+
+     geom_rect(data=tr_db,
+               aes(xmin=.5, xmax=.6, ymin=-Inf, ymax=Inf), fill="grey")+
+    geom_text(data=tr_db, 
+               aes(label=paste0(diff2*100, "%"), 
+                   y=Time, x=.55), fontface="bold", size=3,
+               #family="Lato"
+               ) +
+     geom_text(data=filter(tr_db, 
+                           Time=="T5_CSF culture"),
+               aes(x=.55,
+                   y=Time, 
+                   label="Difference"),
+               color="black", size=3.1, vjust=-2, fontface="bold",    
+               #family="Lato"
+                ) +
+      #scale_x_continuous(expand=c(0,0), limits=c(0, .625))+
+      scale_y_discrete(expand=c(0.1,0))
+
+
+p4
+
+#dev.off()
+ggsave(p4p, p4, width = 10, height = 5)
+
+
+
+```
+
+
+
+
+```{r }
+# ggplot(data = test3,
+#        aes(axis1 = harrt_y,
+#            axis2 = baseline_cd4_classification,
+#            axis3 = t1_cd4_classification,
+#            axis4 = death,
+#            y = Freq)) +
+#  geom_alluvium(aes(fill = harrt_y),
+#                width = 0.1, 
+#                knot.pos = 0.1, 
+#                reverse = F)+
+# #在这里，将所有连线的颜色按 treatment 赋值
+#   # geom_flow(aes(fill = harrt_y),
+#   #               width = 0.1,
+#   #               knot.pos = 0.1, reverse = F)+
+#    scale_x_discrete(
+#             limits = c("Treatment","Baseline","T1", "Death"),
+#             expand = c(.1, .1))+
+#   scale_y_continuous(expand = c(0, 0)) +
+# # #类似堆叠柱形图  
+#    geom_stratum(alpha=0.5)+  
+#   scale_fill_manual(values = color_tre) +
+# #fill="white",color="skyblue",alpha=.7,width =1/7
+# #在各个区块中添加文字标签
+#    geom_text(stat ="stratum",
+#              infer.label = TRUE, 
+#              size = 1.7) +
+#     xlab("Patients")
+
+# #my_theme()]
+# +
+#   + ylab("")
+#   
+# #从这儿开始是一些主题参数等的设置
+# theme(legend.position = 'none', panel.background = element_blank())
+# #      line = element_blank(), text = element_blank())
+# #  
+# # p
+
+
+```
+
+
+
+
+
+##Univarite and Multivarite COX regression
+#Cox Regression or Cox Proportional Hazard Model.
+```{r}
+# Respiratory symptoms  0.066
+# Dyspnea 0.084
+# ICP  0.009
+# Glasgow Coma Scale 0.029
+# CURB-65 severity score  <0.001
+
+# time <- dfc$OS unit-month
+
+#treatmennt 
+ #"NRTIs+NRTIs+NNRTIs",
+#"Nrtis_Nrtis_Instis",
+#"Azole_Polyene_Flucytosine
+
+```
+
+
+
+
+```{r dfc_sur1_n=83}
+dfc_sur1 <- df_followall %>% 
+  dplyr::select(c( "Id", 
+            "Os_1_x",
+            "Os_x", "Death_x",
+            "Respiratory_Symptom_x", 
+            "Dyspnea_x", 
+            "Glasgow_Classification_1_x" , 
+             "Glasgow_Severe_x",
+            "Icp_x",
+            "Icp_180_330_x",
+            "Icp_80_180_x",
+            "Curb_65_Classification_x", 
+            "Curb_65_High_Risk_x",
+            "Curb_65_Low_Risk_x",
+            "Harrt_Drug",
+            "Harrt_Drug_1",
+            "Nrt_is_Nrt_is_Nnrt_is", #"NRTIs+NRTIs+NNRTIs",
+            "Drug_Treatment_2",
+            "Nrt_is_Nrt_is_Inst_is",
+            "Azole_Polyene_Flucytosine")) %>% 
+  mutate(name=Death_x) %>% 
+  dplyr::rename("status" = "name") %>% 
+  mutate(status = recode(status,
+                         "Y"=1,
+                         "N"=0,
+                        # "NA"=0
+                         )
+         #status: censoring status  1=dead, 0=alive; if censored, different
+    
+  ) %>% 
+   mutate(time=Os_1_x) %>% 
+  mutate(treat=Harrt_Drug) 
+```
+
+
+```{r}
+#summary(as.factor(dfc_sur1$status))
+```
+
+```{r}
+dfc_sur1$treat[dfc_sur1$treat == "Unavailable"] <- NA
+dfc_sur1$Nrt_is_Nrt_is_Nnrt_is[dfc_sur1$Nrt_is_Nrt_is_Nnrt_is == "Unavailable"] <- NA
+dfc_sur1$Nrt_is_Nrt_is_Inst_is[dfc_sur1$Nrt_is_Nrt_is_Inst_is == "Unavailable"] <- NA
+#dfc_sur1$treat
+  
+```
+
+
+#Combine factors of ICP
+```{r}
+summary(dfc_sur1$Icp_x)
+dfc_sur1$Icp_x2 <- fct_collapse(dfc_sur1$Icp_x, 
+                                L80 = c("<80"), 
+                                L80_180 = c("80-180"),
+                                L181=c("＞330", "181-330"))
+
+summary(dfc_sur1$Icp_x)
+summary(dfc_sur1$Icp_x2)
+```
+
+
+```{r}
+dfc_sur1$time <- round(dfc_sur1$time, 1)
+summary(as.factor(dfc_sur1$status))
+
+head(dfc_sur1)
+dim(dfc_sur1)
+```
+
+
+```{r}
+dfc_sur1$Harrt_Drug_1 <- as.factor(dfc_sur1$Harrt_Drug_1)
+
+dfc_sur1$Harrt_Drug <- as.factor(dfc_sur1$Harrt_Drug)
+
+dfc_sur1$treat <- as.factor(dfc_sur1$treat)
+
+dfc_sur1$Nrt_is_Nrt_is_Nnrt_is <- as.factor(dfc_sur1$Nrt_is_Nrt_is_Nnrt_is)
+
+dfc_sur1$Nrt_is_Nrt_is_Inst_is <- as.factor(dfc_sur1$Nrt_is_Nrt_is_Inst_is)
+
+dfc_sur1$Drug_Treatment_2 <- as.factor(dfc_sur1$Drug_Treatment_2)
+dfc_sur1$Azole_Polyene_Flucytosine <- as.factor(dfc_sur1$Azole_Polyene_Flucytosine)
+
+str(dfc_sur1)
+summary(as.factor(dfc_sur1$status))
+
+```
+
+
+```{r}
+summary(dfc_sur1$Nrt_is_Nrt_is_Inst_is)
+summary(dfc_sur1$treat)
+summary(dfc_sur1$Azole_Polyene_Flucytosine)
+
+```
+
+
+
+```{r}
+levels(as.factor(dfc_sur1$Respiratory_Symptom_x))
+levels(as.factor(dfc_sur1$Dyspnea_x))
+levels(as.factor(dfc_sur1$Glasgow_Classification_1_x))
+
+levels(as.factor(dfc_sur1$Icp_x))
+levels(as.factor(dfc_sur1$Icp_x2))
+levels(as.factor(dfc_sur1$Icp_180_330_x))
+levels(as.factor(dfc_sur1$Curb_65_Classification_x))
+levels(as.factor(dfc_sur1$Harrt_Drug))
+levels(as.factor(dfc_sur1$treat))
+levels(as.factor(dfc_sur1$Harrt_Drug_1))
+levels(as.factor(dfc_sur1$Drug_Treatment_2))
+
+levels(as.factor(dfc_sur1$Azole_Polyene_Flucytosine
+))
+
+
+```
+
+
+```{r}
+#if status=y, shift it to 1, otherwise is 2,missing=0
+#Death=1
+
+dfc_sur1$status <- as.integer(dfc_sur1$status)
+summary(as.factor(dfc_sur1$status))
+```
+
+
+```{r}
+i <- sapply(dfc_sur1, is.factor)
+dict <- lapply(dfc_sur1[i], \(x) setNames(seq_len(nlevels(x)), levels(x)))
+dfc_sur1[i] <- lapply(dfc_sur1[i], as.integer)
+
+```
+
+
+
+
+```{r}
+head(dfc_sur1)
+
+
+```
+
+
+```{r Univariate Cox regression1}
+covariates1 <- c(
+                  "Respiratory_Symptom_x", 
+                  "Dyspnea_x",
+                 "Glasgow_Classification_1_x" ,
+                 "Glasgow_Severe_x",
+                 "Icp_x" ,
+                 "Icp_x2", 
+                 "Icp_180_330_x",
+                 "Icp_80_180_x",
+                 "Curb_65_Classification_x", 
+                  "Curb_65_High_Risk_x",
+                 "Curb_65_Low_Risk_x",
+                 "Harrt_Drug",
+                 "Harrt_Drug_1",
+                 "Nrt_is_Nrt_is_Nnrt_is", #"NRTIs+NRTIs+NNRTIs",
+                  "Nrt_is_Nrt_is_Inst_is",
+                 "Drug_Treatment_2",
+                 "Azole_Polyene_Flucytosine",
+                 "treat"
+          )
+```
+
+
+```{r}
+set.seed(2)
+univ_formulas_cli <- sapply(covariates1,
+                        function(x) 
+                        as.formula(paste('Surv(time, status)~', x)))
+
+
+#univ_formulas1
+
+
+```
+
+
+```{r}
+set.seed(2)
+univ_models1 <- lapply( univ_formulas_cli, 
+                       function(x){coxph(x, 
+                                  data=dfc_sur1)})
+univ_models1
+```
+
+
+```{r function_univ_table}
+univ_table <-  function(x){ 
+                          x <- summary(x)
+                          p.value<-signif(x$wald["pvalue"], digits=2)
+                          wald.test<-signif(x$wald["test"], digits=2)
+                          beta<-signif(x$coef[1], digits=2);#coeficient beta
+                          HR <-signif(x$coef[2], digits=2);#exp(beta)
+                          HR.confint.lower <- 
+                            signif(x$conf.int[,"lower .95"],2)
+                          HR.confint.upper <- 
+                            signif(x$conf.int[,"upper .95"],2)
+                          HR <- paste0(HR, "(", 
+                                       HR.confint.lower, "-", 
+                                       HR.confint.upper, ")")
+                          res<-c(beta, HR, wald.test, p.value)
+                          names(res)<-c("beta", "HR (95% CI for HR)",  
+                                        "wald.test", "p.value")
+                          return(res)
+                          #return(exp(cbind(coef(x),confint(x))))
+                         }
+```
+
+
+
+```{r}
+univ_results1 <- lapply(univ_models1,univ_table)
+class(univ_results1)
+
+#str(univ_results1)
+#lapply(univ_results1,length)
+# length(univ_results$Nrt_is_Nrt_is_Nnrt_is) <- 4
+
+res1 <- t(as.data.frame(univ_results1, check.names = FALSE)) 
+res_df1 <- as.data.frame(res1)
+res_df1
+
+
+```
+
+
+
+```{r}
+##p<0.05
+# Respiratory_Symptom_x
+# Dyspnea_x
+# Glasgow_Classification_1_x
+#Glasgow_Severe_x 
+# Icp_180_330_x
+# Curb_65_Classification_x
+# Curb_65_High_Risk_x 
+# Curb_65_Low_Risk_x
+
+
+```
+
+
+```{r}
+prp <- file.path(plot_dir,
+                 "prp.pdf")
+surv_res <- survfit(Surv(time, status) ~ Respiratory_Symptom_x, 
+                    data = dfc_sur1)
+
+
+pr <- ggsurvplot(
+    fit = surv_res,
+    data = dfc_sur1,
+    palette = c( "#2E9FDF", "red3", "#E7B800"),
+   # facet.by = "Dyspnea_x",
+    pval = TRUE,  # add the p-value of comparing the differences among groups
+ #   conf.int = TRUE, # plot the confidence interval of the survival probability
+    surv.median.line = "hv",# draw the survival median line horizontally & vertically
+    xlab = "Months", 
+    ylab = "Overall survival probability",
+   # risk.table = TRUE, # draw the risk table below the graph
+   # risk.table.col = "strata",
+   # tables.height = 0.3
+   ggtheme=my_theme()
+    )
+
+pr$plot <- pr$plot+
+  scale_x_continuous(expand = c(0, 0, .05, 0)) +
+  scale_y_continuous(expand = c(0, 0, .05, 0))
+pr$plot
+ggsave(prp, pr$plot, width = 7, height = 5)
+```
+
+
+
+```{r}
+pdp <- file.path(plot_dir,
+                 "pdp.pdf")
+
+surv_d <- survfit(Surv(time, status) ~ Dyspnea_x, 
+                    data = dfc_sur1)
+
+pd <- ggsurvplot(
+    fit = surv_d,
+    data = dfc_sur1,
+     palette = c( "#2E9FDF", "red3", "#E7B800"),
+    pval = TRUE,  # add the p-value of comparing the differences among groups
+   # conf.int = TRUE, # plot the confidence interval of the survival probability
+  #  risk.table = TRUE, # draw the risk table below the graph
+   # surv.median.line = "hv",# draw the survival median line horizontally & vertically
+    xlab = "Months", 
+    ylab = "Overall survival probability" ,
+    #tables.height = 0.3
+  ggtheme=my_theme()
+    )
+
+pd$plot <- pd$plot+
+  scale_x_continuous(expand = c(0, 0, .05, 0)) +
+  scale_y_continuous(expand = c(0, 0, .05, 0))
+pd$plot
+ggsave(pdp, pd$plot, width = 7, height = 5)
+```
+
+
+
+
+```{r}
+pgp <- file.path(plot_dir,
+                 "pgp.pdf")
+
+surv_gla <- survfit(Surv(time, status) ~ 
+                      Glasgow_Classification_1_x,
+                    data = dfc_sur1)
+
+pg <- ggsurvplot(
+    fit = surv_gla,
+    data = dfc_sur1,
+     palette = c("#2E9FDF",  "#E7B800",  "red3"),
+    pval = TRUE,  # add the p-value of comparing the differences among groups
+ #   conf.int = TRUE, # plot the confidence interval of the survival probability
+   # surv.median.line = "hv",# draw the survival median line horizontally & vertically
+   # risk.table = TRUE, # draw the risk table below the graph
+    xlab = "Months", 
+    ylab = "Overall survival probability",
+ ggtheme=my_theme()
+    #tables.height = 0.3
+    )
+
+pg$plot <- pg$plot+
+  scale_x_continuous(expand = c(0, 0, .05, 0)) +
+  scale_y_continuous(expand = c(0, 0, .05, 0))
+pg$plot
+ggsave(pgp, pg$plot, width = 7, height = 5)
+```
+
+
+
+
+```{r}
+pip1 <- file.path(plot_dir,
+                 "pip1.pdf")
+
+surv_icp1 <- survfit(Surv(time, status) ~ 
+                      Icp_x,
+                    data = dfc_sur1)
+
+pi1 <- ggsurvplot(
+    fit = surv_icp1,
+    data = dfc_sur1,
+      palette = c("#2E9FDF",  "green4", "red3","#E7B800"),
+    pval = TRUE,  # add the p-value of comparing the differences among groups
+ #   conf.int = TRUE, # plot the confidence interval of the survival probability
+  #  surv.median.line = "hv",# draw the survival median line horizontally & vertically
+    xlab = "Months", 
+    ylab = "Overall survival probability",
+ ggtheme=my_theme()
+    #tables.height = 0.3
+    )
+
+pi1$plot <- pi1$plot+
+  scale_x_continuous(expand = c(0, 0, .05, 0)) +
+  scale_y_continuous(expand = c(0, 0, .05, 0))
+pi1$plot
+
+ggsave(pip1, pi1$plot, width = 7, height = 5)
+```
+
+
+
+```{r}
+pip <- file.path(plot_dir,
+                 "pip.pdf")
+
+surv_icp <- survfit(Surv(time, status) ~ 
+                      Icp_x2,
+                    data = dfc_sur1)
+
+pi <- ggsurvplot(
+    fit = surv_icp,
+    data = dfc_sur1,
+      palette = c("#2E9FDF", "red3"  ,"#E7B800"),
+    pval = TRUE,  # add the p-value of comparing the differences among groups
+  # conf.int = TRUE, # plot the confidence interval of the survival probability
+  # surv.median.line = "hv",# draw the survival median line horizontally & vertically
+    
+ #pval.method = T,#显示P值和方法
+ xlab = "Months", 
+    ylab = "Overall survival probability",
+# risk.table = T,risk.table.pos='in',#显示危险表，并置入图内
+ ggtheme=my_theme()
+    #tables.height = 0.3
+    )
+
+pi$plot <- pi$plot+
+  scale_x_continuous(expand = c(0, 0, .05, 0)) +
+  scale_y_continuous(expand = c(0, 0, .05, 0))
+pi$plot
+
+ggsave(pip, pi$plot, width = 7, height = 5)
+```
+
+
+
+```{r}
+pip <- file.path(plot_dir,
+                 "pip.pdf")
+
+surv_icp <- survfit(Surv(time, status) ~ 
+                      Icp_180_330_x,
+                    data = dfc_sur1)
+
+pi <- ggsurvplot(
+    fit = surv_icp,
+    data = dfc_sur1,
+      palette = c("#2E9FDF",   "red3","#E7B800"),
+    pval = TRUE,  # add the p-value of comparing the differences among groups
+ #   conf.int = TRUE, # plot the confidence interval of the survival probability
+  #  surv.median.line = "hv",# draw the survival median line horizontally & vertically
+    xlab = "Months", 
+    ylab = "Overall survival probability",
+ ggtheme=my_theme()
+    #tables.height = 0.3
+    )
+
+pi$plot <- pi$plot+
+  scale_x_continuous(expand = c(0, 0, .05, 0)) +
+  scale_y_continuous(expand = c(0, 0, .05, 0))
+pi$plot
+
+ggsave(pip, pi$plot, width = 7, height = 5)
+```
+
+
+```{r}
+pcp <- file.path(plot_dir,
+                 "pcp.pdf")
+
+surv_cur <- survfit(Surv(time, status) ~ 
+                     Curb_65_Classification_x,
+                    data = dfc_sur1)
+
+pc <- ggsurvplot(
+    fit = surv_cur,
+    data = dfc_sur1,
+     palette = c("red3", "#2E9FDF",  "#E7B800"),
+    pval = TRUE,  # add the p-value of comparing the differences among groups
+   # conf.int = TRUE, # plot the confidence interval of the survival probability
+  #  surv.median.line = "hv",# draw the survival median line horizontally & vertically
+    xlab = "Months", 
+    ylab = "Overall survival probability",
+  ggtheme=my_theme()
+    #tables.height = 0.3
+    )
+
+pc$plot <- pc$plot+
+  scale_x_continuous(expand = c(0, 0, .05, 0)) +
+  scale_y_continuous(expand = c(0, 0, .05, 0))
+pc$plot
+
+ggsave(pcp, pc$plot, width = 7, height = 5)
+
+```
+
+
+
+```{r}
+# php <- file.path(plot_dir,
+#                  "php.pdf")
+# 
+# surv_har <- survfit(Surv(time, status) ~ 
+#                      Nrt_is_Nrt_is_Inst_is,
+#                     data = dfc_sur1)
+# 
+# ph <- ggsurvplot(
+#     fit = surv_har,
+#     data = dfc_sur1,
+#      palette = c( "red3","green4", "#2E9FDF", "purple", "#E7B800" 
+#                   ),
+#     pval = TRUE,  # add the p-value of comparing the differences among groups
+#    # conf.int = TRUE, # plot the confidence interval of the survival probability
+#   #  surv.median.line = "hv",# draw the survival median line horizontally & vertically
+#     xlab = "Months", 
+#     ylab = "Overall survival probability",
+#   ggtheme=my_theme()
+#     #tables.height = 0.3
+#     )
+# 
+# ph$plot <- ph$plot+
+#   scale_x_continuous(expand = c(0, 0, .05, 0)) +
+#   scale_y_continuous(expand = c(0, 0, .05, 0))
+# ph$plot
+# 
+# ggsave(php, ph$plot, width = 7, height = 5)
+```
+
+
+
+
+```{r}
+#dealing with the lines crossing 
+#Perform log-rank test
+sur_dif_har <- survdiff(Surv(time, status) ~treat, data = dfc_sur1)
+sur_dif_har
+#p<0.05, statistically significant difference in survival between the two groups.
+summary(surv_har)$table
+
+```
+
+
+
+###First-round multi cox _clinical n=83
+```{r multiple_80}
+mul.cox1 <- coxph(Surv(time, status) ~ 
+                 Respiratory_Symptom_x + Icp_x+
+                    Dyspnea_x+ Glasgow_Classification_1_x+
+                     Icp_180_330_x + Curb_65_Classification_x ,
+                  #+Nrt_is_Nrt_is_Inst_is,
+                  # +Harrt_Drug,
+                 data = dfc_sur1)
+
+summary(mul.cox1)
+
+```
+
+
+
+```{r}
+mul.cox2 <- coxph(Surv(time, status) ~ 
+                     Icp_180_330_x + Curb_65_Classification_x +
+                    Respiratory_Symptom_x +
+                    Dyspnea_x+ Glasgow_Classification_1_x+Icp_x,
+                 data = dfc_sur1)
+
+summary(mul.cox2)
+
+```
+
+```{r}
+mul.cox3 <- coxph(Surv(time, status) ~ 
+                 Curb_65_Classification_x +
+                    Respiratory_Symptom_x + Icp_x+
+                    Dyspnea_x+ Glasgow_Classification_1_x +
+                     Icp_180_330_x,
+                 data = dfc_sur1)
+
+summary(mul.cox3)
+```
+
+
+
+```{r}
+ggsurvplot(survfit(mul.cox1),
+           data = dfc_sur1, color = "red",
+           ggtheme = my_theme())
+
+
+
+ggsurvplot(survfit(mul.cox2),
+           data = dfc_sur1, color = "red",
+           ggtheme = my_theme())
+
+
+ggsurvplot(survfit(mul.cox3),
+           data = dfc_sur1, color = "red",
+           ggtheme = my_theme())
+
+```
+
+
+
+```{r}
+pforp1 <- file.path(plot_dir,
+                 "pforp1.pdf")
+# 森林图可视化展示
+pfor1 <- ggforest(mul.cox3,  #coxph得到的Cox回归结果
+           data = dfc_sur1,  #数据集
+           main = 'Hazard ratio of data',  #标题
+           cpositions = c(0.05, 0.28, 0.4, 0.5),  #前三列距离
+           fontsize = 0.7, #字体大小
+           refLabel = 'reference', #相对变量的数值标签，也可改为1
+           noDigits = 2
+           # arrow = TRUE,
+           # arrow.labels = c("increased risk", "decreased risk")
+           ) #保留HR值以及95%CI的小数位数
+pfor1
+ggsave(pforp1, pfor1, width = 8, height = 5)
+
+```
+
+
+
+###Cytokine univiates n=53
+```{r }
+#take the dataset transformed log10, outlier removed and consored fit
+##x is fitted, yis raw
+dfc_cy_log <- cbind(df_cyb_log,
+                   df_cyb$Id) %>% 
+  mutate(Id=df_cyb$Id)
+
+dfc_cyb_all <- merge(dfc_cy_log,   #x
+                     df_cyb,       #y
+                     by="Id")
+dim(dfc_cyb_all)
+#names(dfc_cyb_all)
+```
+
+
+```{r}
+dfc_sur <- dfc_cyb_all %>% 
+  dplyr::select(c("Id","Os_1", "Death.y",
+        #  p*
+          "Il_1Ra.x", "Mcp_1_Mcaf.x",
+        #p,0.1
+        "Il_6.x", "Il_8.x", "Ifn_g.x", "Ip_10.x",
+         "Vegf.x","Il_10.x",
+      "Mip_1a.x"
+        
+           #
+           #"Il_1b_Classfication"
+           )) %>% 
+  mutate(name= Death.y) %>% 
+  dplyr::rename("status" = "name") %>% 
+  mutate(status = recode(status,
+                         "Y"=1,
+                         "N"=0,
+                        # "NA"=0
+                         ) )%>% 
+   mutate(time=Os_1) 
+
+```
+
+
+```{r}
+dfc_sur$time <- round(dfc_sur$time, 1)
+head(dfc_sur$status)
+dim(dfc_sur)
+#str(dfc_sur)
+summary(as.factor(dfc_sur$status))
+```
+
+
+
+```{r}
+#deth=1
+dfc_sur$status <- as.integer(dfc_sur$status)
+summary(as.factor(dfc_sur$status))
+
+```
+
+
+
+```{r n=53}
+i <- sapply(dfc_sur, is.factor)
+dict <- lapply(dfc_sur[i], \(x) setNames(seq_len(nlevels(x)), levels(x)))
+```
+
+
+
+```{r dfc_sur_1}
+dfc_sur_1 <- dfc_sur
+dfc_sur_1[i] <- lapply(dfc_sur_1[i], as.integer)
+
+##dfc_sur_1 and dfc_sur are same and just as copy for handle
+#str(dfc_sur_1)
+dim(dfc_sur)
+dim(dfc_sur_1)
+```
+
+
+
+```{r Univariate Cox regression2}
+covariates_cy <- c(
+          
+            "Il_1Ra.x", "Mcp_1_Mcaf.x",
+        #p,0.1
+        "Il_6.x", "Il_8.x", "Ifn_g.x", "Ip_10.x",
+         "Vegf.x", "Il_10.x"
+           #
+           #"Il_1b_Classfication"
+          )
+
+univ_formulas_cy <- sapply(covariates_cy,
+                        function(x) 
+                        as.formula(paste('Surv(time, status)~', x)))
+
+
+#univ_formulas_cy
+```
+
+
+
+
+```{r}
+univ_models_cy <- lapply( univ_formulas_cy, 
+                       function(x){coxph(x, 
+                                        data=dfc_sur_1)})
+#univ_models_cy
+
+```
+
+
+
+
+```{r}
+univ_results_cy <- lapply(univ_models_cy, 
+                       univ_table)
+class(univ_results_cy)
+
+str(univ_results_cy)
+#lapply(univ_results,length)
+# 
+# length(univ_results$Nrt_is_Nrt_is_Nnrt_is) <- 4
+res <- t(as.data.frame(univ_results_cy, check.names = FALSE)) 
+res_df <- as.data.frame(res)
+res_df
+```
+
+
+
+```{r}
+#p<0.05
+# Il_1Ra.x 
+# Mcp_1_Mcaf.x
+#Ip_10.x
+
+```
+
+
+###Restricted cubic spline，RCS
+```{r}
+dd <- datadist(dfc_sur_1) 
+options(datadist='dd')
+
+ #若因变量为二分类变量，改用lrm函数拟合模型：fit<- lrm(y ~  rcs(x1),data=data)；若因变量为连续变量，改用ols函数拟合模型：fit<-ols(y~ rcs(x1)
+#S <- Surv(dfc_sur_1$time,dfc_sur_1$status)
+#small sample, 30, 3/ 3-5 
+
+# cox.zph(fit, "rank")             # PH 检验
+# ggcoxzph(cox.zph(fit, "rank"))   #可视化等比例假定
+# anova(fit)                       #非线性检验
+
+```
+
+
+```{r} 
+fit_1ra <- cph(Surv(time,status) ~ rcs(Il_1Ra.x, 4),  
+                     x=TRUE, y=TRUE,
+                     data=dfc_sur_1)
+
+HR_1ra <- rms::Predict(fit_1ra, 
+                   Il_1Ra.x, 
+                   fun=exp,
+                   ref.zero = TRUE)
+#tail(HR_1ra,100)
+range(HR_1ra$Il_1Ra.x)
+```
+
+
+
+```{r}
+p1ra <- file.path(plot_dir,
+                 "p1ra.pdf")
+
+p_1ra <-  ggplot()+
+          geom_line(data = HR_1ra,
+               aes(Il_1Ra.x,
+                   yhat),
+               linetype="solid",size=1,
+               alpha = 0.7,colour="#0070b9")+
+              geom_ribbon(data = HR_1ra,
+                          aes(Il_1Ra.x,
+                              ymin = lower,
+                              ymax = upper),
+                          alpha = 0.1,fill="#0070b9")+
+              my_theme()+
+              geom_hline(yintercept=1, linetype=2,size=1,
+                          color = 'grey')+
+              geom_vline(xintercept= 3.5,linetype=2,size=1,
+                         color = 'grey')+ #查表HR=1对应
+              labs(title = "Death Risk", 
+                   y="HR(95%CI)")+
+              xlab("Il_1Ra")+
+              scale_x_continuous(expand=c(0,0))+
+              scale_y_continuous(expand=c(0,0), limit=c(0,NA))
+             
+p_1ra
+ggsave( p1ra, p_1ra, width = 7, height = 5)
+```
+
+
+
+```{r}
+fit_mcp <- cph(Surv(time,status) ~ rcs(Mcp_1_Mcaf.x, 4),  
+                     x=TRUE, y=TRUE,
+                     data=dfc_sur_1)
+
+HR_mcp <- rms::Predict(fit_mcp, 
+                   Mcp_1_Mcaf.x, 
+                   fun=exp,
+                   ref.zero = TRUE)
+#head(HR_mcp,100)
+#tail(HR_1ra,100)
+# range(HR_1ra$Il_1Ra.x)
+```
+
+
+
+
+```{r}
+pmcp <- file.path(plot_dir,
+                 "pmcp.pdf")
+p_mcp <-  ggplot()+
+          geom_line(data = HR_mcp,
+               aes(Mcp_1_Mcaf.x,
+                   yhat),
+               linetype="solid",size=1,
+               alpha = 0.7,colour="#0070b9")+
+              geom_ribbon(data = HR_mcp,
+                          aes(Mcp_1_Mcaf.x,
+                              ymin = lower,
+                              ymax = upper),
+                          alpha = 0.1,fill="#0070b9")+
+              my_theme()+
+              geom_hline(yintercept=1, linetype=2,size=1,
+                         color="grey")+
+              geom_vline(xintercept=1.79,linetype=2,size=1,
+                         color = 'grey')+ #查表HR=1对应的age 
+              labs(title = "Death Risk", x="Mcp_1_Mcaf.x", y="HR (95%CI)")+
+              scale_x_continuous(expand=c(0,0))+
+              scale_y_continuous(expand=c(0,0), limit=c(0,NA))
+p_mcp
+ggsave(pmcp, p_mcp, width = 7, height = 5)
+```
+
+
+```{r}
+fit_il6 <- cph(Surv(time,status) ~ rcs(Il_6.x, 4),  
+                     x=TRUE, y=TRUE,
+                     data=dfc_sur_1)
+
+HR_il6 <- rms::Predict(fit_il6, 
+                   Il_6.x, 
+                   fun=exp,
+                   ref.zero = TRUE)
+#tail(HR_il6,100)
+#tail(HR_1ra,100)
+# range(HR_1ra$Il_1Ra.x)
+```
+
+
+
+
+```{r}
+pil6 <- file.path(plot_dir,
+                 "pil6.pdf")
+
+p_il6 <-  ggplot()+
+          geom_line(data = HR_il6,
+               aes(Il_6.x,
+                   yhat),
+               linetype="solid",size=1,
+               alpha = 0.7,colour="#0070b9")+
+              geom_ribbon(data = HR_il6,
+                          aes(Il_6.x,
+                              ymin = lower,
+                              ymax = upper),
+                          alpha = 0.1,fill="#0070b9")+
+              my_theme()+
+              geom_hline(yintercept=1, linetype=2,size=1,
+                         color="grey")+
+              geom_vline(xintercept=0.77,linetype=2,size=1,
+                         color = 'grey')+ #查表HR=1对应的age 
+              labs(title = "Death Risk", x="il6", y="HR (95%CI)")+
+              scale_x_continuous(expand=c(0,0))+
+              scale_y_continuous(expand=c(0,0), limit=c(0,NA))
+p_il6
+ggsave(pil6, p_il6, width = 7, height = 5)
+```
+
+
+
+```{r}
+fit_il8 <- cph(Surv(time,status) ~ rcs(Il_8.x, 4),  
+                     x=TRUE, y=TRUE,
+                     data=dfc_sur_1)
+
+HR_il8 <- rms::Predict(fit_il8, 
+                   Il_8.x, 
+                   fun=exp,
+                   ref.zero = TRUE)
+#head(HR_il8,100)
+#tail(HR_1ra,100)
+# range(HR_1ra$Il_1Ra.x)
+```
+
+
+
+
+```{r}
+pil8 <- file.path(plot_dir,
+                 "pil8.pdf")
+p_il8 <-  ggplot()+
+          geom_line(data = HR_il8,
+               aes(Il_8.x,
+                   yhat),
+               linetype="solid",size=1,
+               alpha = 0.7,colour="#0070b9")+
+              geom_ribbon(data = HR_il8,
+                          aes(Il_8.x,
+                              ymin = lower,
+                              ymax = upper),
+                          alpha = 0.1,fill="#0070b9")+
+              my_theme()+
+              geom_hline(yintercept=1, linetype=2,size=1,
+                         color="grey")+
+              geom_vline(xintercept=1.35,linetype=2,size=1,
+                         color = 'grey')+ #查表HR=1对应的age 
+              labs(title = "Death Risk", x="Il_8.x", y="HR (95%CI)")+
+              scale_x_continuous(expand=c(0,0))+
+              scale_y_continuous(expand=c(0,0), limit=c(0,NA))
+p_il8
+ggsave(pil8, p_il8, width = 7, height = 5)
+```
+
+
+
+### Fit a multi Cox model and prediction
+####split data into train and test
+```{r train1}
+#make this example reproducible
+set.seed(2)
+
+#use 70% of dataset as training set and 30% as test set
+
+##Clinical dat n=83
+sample1 <- sample(c(TRUE, FALSE), 
+                  nrow(dfc_sur1),
+                  replace=TRUE, prob=c(0.7,0.3))
+train1  <- dfc_sur1[sample1, ] #55
+test1   <- dfc_sur1[!sample1, ] #28
+
+
+dim(train1)
+dim(test1)
+
+```
+
+
+
+```{r train2}
+set.seed(2)
+#Blood cytokine n=53
+sample2 <- sample(c(TRUE, FALSE), 
+                  nrow(dfc_sur_1), 
+                  replace=TRUE, prob=c(0.7,0.3))
+train2  <- dfc_sur_1[sample2, ] #36
+test2   <- dfc_sur_1[!sample2, ] #17
+
+dim(train2)
+dim(test2)
+
+```
+
+
+
+
+```{r Model1}
+mul.cox_cat <- coxph(Surv(time, status) ~ 
+                  Glasgow_Classification_1_x + Icp_180_330_x ,
+                 data = train1)
+
+## Null model
+coxph_null_cat  <- coxph(Surv(time, status) ~ 1, data = train1)
+
+summary(mul.cox_cat)
+```
+
+
+
+
+
+
+```{r Model2}
+mul.cox_con <- coxph(Surv(time, status) ~ 
+                   Mcp_1_Mcaf.x + Il_1Ra.x ,
+                 data = train2)
+
+coxph_null_con  <- coxph(Surv(time, status) ~ 1, data = train2)
+
+summary(mul.cox_con)
+```
+
+
+
+
+```{r Model3}
+mul.cox_all <- coxph(Surv(time.x, status.x) ~ 
+                  Icp_180_330_x + Glasgow_Classification_1_x +
+                    Il_1Ra.x + Mcp_1_Mcaf.x,
+                 data = train3)
+
+coxph_null_all  <- coxph(Surv(time.x, status.x) ~ 1, data = train3)
+
+summary(mul.cox_all)
+
+```
+
+
+
+```{r }
+mul.cox_all1 <- coxph(Surv(time.x, status.x) ~ 
+                  
+                    Il_1Ra.x + Mcp_1_Mcaf.x + Icp_180_330_x + Glasgow_Classification_1_x ,
+                 data = train3)
+
+coxph_null_all  <- coxph(Surv(time.x, status.x) ~ 1, data = train3)
+
+summary(mul.cox_all1)
+```
+
+
+```{r }
+mul.cox_all2 <- coxph(Surv(time.x, status.x) ~ 
+                  
+                    Il_1Ra.x + + Glasgow_Classification_1_x+ Mcp_1_Mcaf.x + Icp_180_330_x  ,
+                 data = train3)
+
+coxph_null_all  <- coxph(Surv(time.x, status.x) ~ 1, data = train3)
+
+summary(mul.cox_all2)
+```
+
+
+```{r}
+for_cat <- file.path(plot_dir,
+                 "pfor_cat.pdf")
+
+for_con <- file.path(plot_dir,
+                 "pfor_con.pdf")
+
+
+for_all <- file.path(plot_dir,
+                 "pfor_all.pdf")
+
+
+
+# 森林图可视化展示
+
+pfor_cat <- ggforest(mul.cox_cat,  #coxph得到的Cox回归结果
+           data = train1,  #数据集
+           main = 'Hazard ratio of data',  #标题
+           cpositions = c(0.05, 0.15, 0.35, 0.5),  #前三列距离
+           fontsize = 0.7, #字体大小
+           refLabel = 'reference', #相对变量的数值标签，也可改为1
+           noDigits = 2
+           # arrow = TRUE,
+           # arrow.labels = c("increased risk", "decreased risk")
+           ) #保留HR值以及95%CI的小数位数
+
+
+
+pfor_con <- ggforest(mul.cox_con,  #coxph得到的Cox回归结果
+           data = train2,  #数据集
+           main = 'Hazard ratio of data',  #标题
+           cpositions = c(0.05, 0.15, 0.35, 0.5),  #前三列距离
+           fontsize = 0.7, #字体大小
+           refLabel = 'reference', #相对变量的数值标签，也可改为1
+           noDigits = 2
+           # arrow = TRUE,
+           # arrow.labels = c("increased risk", "decreased risk")
+           ) #保留HR值以及95%CI的小数位数
+
+
+
+pfor_all <- ggforest(mul.cox_all,  #coxph得到的Cox回归结果
+           data = train3,  #数据集
+           main = 'Hazard ratio of data',  #标题
+           cpositions = c(0.05, 0.15, 0.35, 0.5),  #前三列距离
+           fontsize = 0.7, #字体大小
+           refLabel = 'reference', #相对变量的数值标签，也可改为1
+           noDigits = 2
+           # arrow = TRUE,
+           # arrow.labels = c("increased risk", "decreased risk")
+           ) #保留HR值以及95%CI的小数位数
+
+pfor_cat
+pfor_con
+pfor_all
+
+
+ggsave(for_cat, pfor_cat, width = 8, height = 5)
+ggsave(for_con, pfor_con, width = 8, height = 5)
+ggsave(for_all, pfor_all, width = 8, height = 5)
+
+```
+
+
+
+###ROC curve for 1-3 year
+#predictions
+```{r}
+## These models are significantly different by likelihood ratio test
+#anova(mul.cox_con, mul.cox_all, test = "LRT")
+
+# The linear predictors (lp), when exponetiated, will provide the predicted hazard ratios for individuals. Thus these can be used as the summary predictors calculated from multiple raw predictors.
+# 预测值的类型。选择包括线性预测变量（"lp"）(生存ROC特有的线性预测)，风险评分exp（lp）（"risk"），给定协变量和随访时间的预期事件数（"expected"）以及线性预测变量的条款（"terms"）。对象的生存概率等于exp（-expected）
+```
+
+
+
+## Put linear predictors ("lp") into pbc dataset
+```{r}
+test1$lp_null<- predict(coxph_null_cat, newdata=test1, type = "lp")
+test1$lp_cat <- predict(mul.cox_cat, newdata = test1, type = "lp")
+
+
+#test1[is.na(test1$Icp_180_330_x),]
+#test1$lp_cat[c(1:27, 29:41, 43:83)]  <- predict(mul.cox_cat, test1, type = "lp")
+#dfc_sur1$lp_cat[c(28,42)]
+
+
+test2$lp_null   <- predict(coxph_null_con, test2, type = "lp")
+test2$lp_con  <- predict(mul.cox_con, test2, type = "lp")
+
+#test3[is.na(test3$Icp_180_330_x),]
+test3$lp_null   <- predict(coxph_null_all, test3, type = "lp")
+test3$lp_all    <- predict(mul.cox_all, test3, type = "lp")
+```
+
+
+#Harrell’s C or concordance
+```{r}
+#C-index，C指数即一致性指数（concordance index），用来评价模型的预测能力
+#所有病人对子中预测结果与实际结果一致的对子所占的比例。它估计了预测结果与实际观察到的结果相一致的概率
+#A larger marker value is considered to be associated with a longer survival by this function. Thus, the linear predictor (the higher, the worse) needs to be negated
+#C-index在0.5-1之间。0.5为完全随机，说明该模型没有预测作用,1为完全一致,说明该模型预测结果与实际完全一致。在实际应用中,很难找到完全一致的预测模型,既往研究认为,C-index在0.50-0.70为较低准确度:在0.71-0.90之间为中等准确度;而高于0.90则为高准确度。
+
+
+rcorrcens(formula = Surv(time, status) ~ I(-1 * lp_cat), data = test1)
+rcorrcens(formula = Surv(time, status) ~ I(-1 * lp_con), data = test2)
+rcorrcens(formula = Surv(time.x, status.x) ~ I(-1 * lp_all), data = test3)
+
+```
+
+
+###ROC plot
+#Cumulative case/dynamic control ROC
+
+###Define a helper functio nto evaluate at various t
+
+```{r helper1}
+## Define a helper function to evaluate at various t
+
+survivalROC_helper1 <- function(t) {
+    survivalROC(Stime        = test1$time,
+                status       = test1$status,
+                marker       = test1$lp_cat,
+                predict.time = t,
+                method       = "NNE",  
+                #Kaplan-Meier (KM) or Nearest Neighbor Estimation (NNE) 
+                span = 0.25 * nrow(test1)^(-0.20)
+                )
+}
+```
+
+
+
+
+```{r}
+## Evaluate every 12 months
+survivalROC_data1 <- data_frame(t = 12 * c(1,2,3)) %>%
+    dplyr::mutate(
+      survivalROC = purrr::map(t, survivalROC_helper1),
+           ## Extract scalar AUC
+           auc = map_dbl(survivalROC, magrittr::extract2, "AUC"),
+           ## Put cut off dependent values in a data_frame
+           df_survivalROC = map(survivalROC, function(obj) {
+               as_data_frame(obj[c("cut.values","TP","FP")])
+           })) %>%
+    dplyr::select(-survivalROC) %>%
+    unnest(cols = c(df_survivalROC)) %>%
+    arrange(t, FP, TP)
+
+```
+
+
+
+```{r}
+## Plot
+survivalROC_data1 %>%
+    ggplot(mapping = aes(x = FP, y = TP
+                        )) +
+   geom_point( aes(x = FP, y = TP),
+      color = 'salmon') +
+    geom_line( aes(x = FP, y = TP),
+              color = 'salmon' ) +
+    geom_label(data = survivalROC_data1 %>% 
+                 dplyr::select(t,auc) %>% unique,
+               mapping = aes(label = sprintf("%.3f", auc)), x = 0.5, y = 0.5) +
+  # annotate('text', x = .5, y = .5, label = paste0('AUC: ', round(auc(roc_mod2), digits = 2)))
+    facet_wrap( ~ t) +
+    theme_bw() +
+    theme(axis.text.x = element_text(angle = 90, vjust = 0.5),
+          legend.key = element_blank(),
+          plot.title = element_text(hjust = 0.5),
+          strip.background = element_blank())
+
+
+
+```
+
+
+
+
+```{r helper2}
+## Define a helper function to evaluate at various t
+
+survivalROC_helper2 <- function(t) {
+    survivalROC(Stime        = test2$time,
+                status       = test2$status,
+                marker       = test2$lp_con,
+                predict.time = t,
+                method       = "NNE",  #Kaplan-Meier (KM) or Nearest Neighbor Estimation (NNE) 
+                span = 0.25 * nrow(test2)^(-0.20)
+                )
+}
+```
+
+
+
+```{r}
+## Evaluate every 12 months
+survivalROC_data2 <- data_frame(t = 12 * c(1,2,3)) %>%
+    dplyr::mutate(
+      survivalROC = purrr::map(t, survivalROC_helper2),
+           ## Extract scalar AUC
+           auc = map_dbl(survivalROC, magrittr::extract2, "AUC"),
+           ## Put cut off dependent values in a data_frame
+           df_survivalROC = map(survivalROC, function(obj) {
+               as_data_frame(obj[c("cut.values","TP","FP")])
+           })) %>%
+    dplyr::select(-survivalROC) %>%
+    unnest(cols = c(df_survivalROC)) %>%
+    arrange(t, FP, TP)
+
+```
+
+
+```{r}
+
+survivalROC_data2 %>%
+    ggplot(mapping = aes(x = FP, y = TP
+                        )) +
+   geom_point( aes(x = FP, y = TP),
+      color = 'cornflowerblue') +
+    geom_line( aes(x = FP, y = TP),
+              color = 'cornflowerblue' ) +
+    geom_label(data = survivalROC_data2 %>% 
+                 dplyr::select(t,auc) %>% unique,
+               mapping = aes(label = sprintf("%.3f", auc)), x = 0.5, y = 0.5) +
+  # annotate('text', x = .5, y = .5, label = paste0('AUC: ', round(auc(roc_mod2), digits = 2)))
+    facet_wrap( ~ t) +
+    theme_bw() +
+    theme(axis.text.x = element_text(angle = 90, vjust = 0.5),
+          legend.key = element_blank(),
+          plot.title = element_text(hjust = 0.5),
+          strip.background = element_blank())
+
+
+```
+
+```{r helper3}
+## Define a helper function to evaluate at various t
+
+survivalROC_helper3 <- function(t) {
+    survivalROC(Stime        = test3$time.x,
+                status       = test3$status.x,
+                marker       = test3$lp_all,
+                predict.time = t,
+                method       = "NNE",  #Kaplan-Meier (KM) or Nearest Neighbor Estimation (NNE) 
+                span = 0.25 * nrow(test3)^(-0.20)
+                )
+}
+```
+
+
+
+```{r}
+## Evaluate every 12 months
+survivalROC_data3 <- data_frame(t = 12 * c(1,2,3)) %>%
+    dplyr::mutate(
+      survivalROC = purrr::map(t, survivalROC_helper3),
+           ## Extract scalar AUC
+           auc = map_dbl(survivalROC, magrittr::extract2, "AUC"),
+           ## Put cut off dependent values in a data_frame
+           df_survivalROC = map(survivalROC, function(obj) {
+               as_data_frame(obj[c("cut.values","TP","FP")])
+           })) %>%
+    dplyr::select(-survivalROC) %>%
+    unnest(cols = c(df_survivalROC)) %>%
+    arrange(t, FP, TP)
+
+```
+
+
+```{r}
+survivalROC_data3 %>%
+    ggplot(mapping = aes(x = FP, y = TP
+                        )) +
+   geom_point( aes(x = FP, y = TP),
+      color = 'black') +
+    geom_line( aes(x = FP, y = TP),
+              color = 'black' ) +
+    geom_label(data = survivalROC_data3 %>% 
+                 dplyr::select(t,auc) %>% unique,
+               mapping = aes(label = sprintf("%.3f", auc)), x = 0.5, y = 0.5) +
+  # annotate('text', x = .5, y = .5, label = paste0('AUC: ', round(auc(roc_mod2), digits = 2)))
+    facet_wrap( ~ t) +
+    theme_bw() +
+    theme(axis.text.x = element_text(angle = 90, vjust = 0.5),
+          legend.key = element_blank(),
+          plot.title = element_text(hjust = 0.5),
+          strip.background = element_blank())
+
+```
+
+
+```{r}
+# Completely ignore the time variable and use the outcome variable as a binary outcome variable. It does not take into acount the variable length of follow-up.
+
+## Model with age and sex
+logit_cat <- glm(status ~ 
+                   Icp_180_330_x + Glasgow_Classification_1_x, 
+                 data = test1, family = binomial
+                 )
+lroc(logit_cat, graph = F)$auc
+
+
+logit_con <- glm(status ~ Il_1b + Il_8+ Il_10, 
+                 data = dfc_sur_1, family = binomial)
+lroc(logit_con, graph = F)$auc
+
+logit_all <- glm(status.x ~  Il_1b  + Il_8 +  #+ Il_10
+                    Glasgow_Classification_1_x+
+                     Icp_180_330_x , 
+                 data = dfc_sur_all, family = binomial)
+lroc(logit_all, graph = F)$auc
+
+```
+
+
+
+
+```{r}
+proc_cat <- file.path(plot_dir,
+                 "proc_cat.pdf")
+
+## Plot
+roc_cat <- 
+survivalROC_data1 %>%
+    ggplot(mapping = aes(x = FP, y = TP
+                        )) +
+   # geom_point( aes(x = FP, y = TP),
+           #    color = 'salmon') +
+    geom_line( aes(x = FP, y = TP),
+              color = 'salmon' ,
+              size=1) +
+    facet_wrap( ~ t) +
+    theme_bw() +
+    theme( plot.background = element_rect(linetype=1,
+                              color="black",
+                              size=1),
+      axis.line.x = element_line(linetype=1,
+                              color="black",
+                              size=1),
+
+      axis.line.y = element_line(linetype=1,
+                              color="black",
+                              size=1),
+
+     axis.ticks.y = element_line(size = 1),
+     axis.ticks.x  = element_line(size = 1),
+      axis.text.x = element_text(angle = 90, vjust = 0.5),
+          legend.key = element_blank(),
+          plot.title = element_text(hjust = 0.5),
+          strip.background = element_blank())+
+      scale_x_continuous(expand=c(0,0))+
+     scale_y_continuous(expand=c(0,0), limit=c(0,NA))
+
+roc_cat
+
+ggsave(proc_cat, roc_cat, width = 8, height = 4)
+
+```
+
+
+
+```{r}
+## Plot
+survivalROC_data %>%
+    ggplot(mapping = aes(x = FP, y = TP
+                        )) +
+    # geom_point(data = survivalROC_data,
+    #            aes(x = FP, y = TP), 
+    #            color = 'cornflowerblue' ) +
+    geom_line( data = survivalROC_data,
+               aes(x = FP, y = TP), 
+               color = 'cornflowerblue') +
+    geom_label(data = survivalROC_data %>% 
+                 dplyr::select(t,auc) %>% unique,
+               mapping = aes(label = sprintf("%.3f", auc)), x = 0.5, y = 0.5) +
+    facet_wrap( ~ t) +
+    theme_bw() +
+    theme(axis.text.x = element_text(angle = 90, vjust = 0.5),
+          legend.key = element_blank(),
+          plot.title = element_text(hjust = 0.5),
+          strip.background = element_blank())
+
+
+
+
+```
+
+
+
+```{r}
+roc_all1 <- file.path(plot_dir,
+                 "roc_all1.pdf")
+
+proc_all1 <- 
+ggplot() +
+    # geom_point(data = survivalROC_data1, aes(x = FP, y = TP),
+    #            color = 'salmon') +
+    # geom_line(data = survivalROC_data1,
+    #           aes(x = FP, y = TP),
+    #           color = 'salmon' ,
+    #           size=1) +
+    # #  # geom_point(data = survivalROC_data,
+    # #  #           aes(x = FP, y = TP), 
+    # #  #           color = 'cornflowerblue' ) +
+    # geom_line( data = survivalROC_data,
+    #            aes(x = FP, y = TP),
+    #            color = 'cornflowerblue',
+    #            size=1) +
+   geom_line( data = survivalROC_data3,
+               aes(x = FP, y = TP),
+               color = 'purple',
+               size=1) +
+    # geom_label(data = survivalROC_data1 %>% 
+    #              dplyr::select(t,auc) %>% unique,
+    #            mapping = aes(label = sprintf("%.3f", auc)), x = 0.5, y = 0.5) +
+    facet_wrap( ~ t) +
+    theme_bw() +
+  # my_theme()+
+    theme(
+      panel.border = element_rect(fill=NA,color="black", size=0.8, 
+                                  linetype="solid"),
+      axis.text.x = element_text(angle = 90, vjust = 0.5),
+          legend.key = element_blank(),
+          plot.title = element_text(hjust = 0.5),
+          strip.background = element_blank(),
+          # axis.line.y = element_line(linetype=1,
+          #                     color="black",
+          #                     size=1),
+         axis.ticks.y = element_line(size = 1),
+         axis.ticks.x = element_line(size = 1)
+      )+
+      labs(x = 'False-positive rate', y = 'True-positive rate'
+           #title = 'Simulated ROC curves with virtually identical AUCs'
+           ) +
+       # annotate('text', x = .5, y = .5,
+       #     label = 
+       #       paste0('AUC for blue ROC curve: ~', 
+       #              round(auc_roc1$value, digits = 3), 
+       #              '\nAUC for red ROC curve: ~', 
+       #              round(auc_roc2$value, digits = 3)))
+     scale_x_continuous(expand=c(0.01,0))+
+     scale_y_continuous(expand=c(0,0.01), limit=c(0,NA))+
+     geom_abline(intercept = 0, 
+                 slope = 1,
+                 #size=0.9,
+                color = "black", linetype = "dashed")
+
+proc_all1
+ggsave(roc_all1,proc_all1, width = 9, height = 4)
+
+
+```
+
+
+
+```{r}
+roc_all2 <- file.path(plot_dir,
+                 "roc_all2.pdf")
+
+proc_all2 <- 
+ggplot() +
+    # geom_point(data = survivalROC_data1, aes(x = FP, y = TP),
+    #            color = 'salmon') +
+    geom_line(data = survivalROC_data1,
+              aes(x = FP, y = TP),
+              color = 'salmon' ,
+              size=1) +
+    # #  # geom_point(data = survivalROC_data,
+    # #  #           aes(x = FP, y = TP), 
+    # #  #           color = 'cornflowerblue' ) +
+    geom_line( data = survivalROC_data2,
+               aes(x = FP, y = TP),
+               color = 'cornflowerblue',
+               size=1) +
+   # geom_line( data = survivalROC_data_all,
+   #             aes(x = FP, y = TP),
+   #             color = 'purple',
+   #             size=1) +
+    # geom_label(data = survivalROC_data1 %>% 
+    #              dplyr::select(t,auc) %>% unique,
+    #            mapping = aes(label = sprintf("%.3f", auc)), x = 0.5, y = 0.5) +
+    facet_wrap( ~ t) +
+    theme_bw() +
+  # my_theme()+
+    theme(
+      panel.border = element_rect(fill=NA,color="black", size=0.8, 
+                                  linetype="solid"),
+      axis.text.x = element_text(angle = 90, vjust = 0.5),
+          legend.key = element_blank(),
+          plot.title = element_text(hjust = 0.5),
+          strip.background = element_blank(),
+          # axis.line.y = element_line(linetype=1,
+          #                     color="black",
+          #                     size=1),
+         axis.ticks.y = element_line(size = 1),
+         axis.ticks.x = element_line(size = 1)
+      )+
+      labs(x = 'False-positive rate', y = 'True-positive rate'
+           #title = 'Simulated ROC curves with virtually identical AUCs'
+           ) +
+       # annotate('text', x = .5, y = .5,
+       #     label = 
+       #       paste0('AUC for blue ROC curve: ~', 
+       #              round(auc_roc1$value, digits = 3), 
+       #              '\nAUC for red ROC curve: ~', 
+       #              round(auc_roc2$value, digits = 3)))
+     scale_x_continuous(expand=c(0.01,0))+
+     scale_y_continuous(expand=c(0,0.01), limit=c(0,NA))+
+     geom_abline(intercept = 0, 
+                 slope = 1,
+                 #size=0.9,
+                color = "black", linetype = "dashed")
+
+proc_all2
+
+ggsave(roc_all2, proc_all2, width = 9, height = 4)
+
+
+```
+
+
+
+
+
+
+
+##Test for prediction
+#Try  all tests as BMM idea using all same data
+```{r test data}
+#clinical and cytokine after log10
+dfc_test_log <- merge(dfc,
+                     dfc_cy_log,
+                     by.x = "ID",
+                     by.y = "Id")
+dim(dfc_test_log)
+
+sample4 <- sample(c(TRUE, FALSE),
+                  nrow(dfc_test_log), replace=TRUE, prob=c(0.7,0.3))
+train4  <- dfc_test_log[sample4, ] #36
+test4   <- dfc_test_log[!sample4, ] #17
+
+dim(train4)
+dim(test4)
+summary(train4$Death.x)
+train3$Death.x <- as.factor(train3$Death.x)
+summary(train3$Death.x)
+```
+
+
+```{r test for clinical}
+t1_test <-  table1(~ Age + Gender + BMI +
+        Diabetes + CLD + CKD + Malignancies+ Comorbidities+ 
+        respiratory_symptom + neurological_symptoms +
+        Tuberculosis  + CMV  + PCP   +  NTM + Syphilis +  
+        Others + CD4 + CD8 +
+        Serum_Glucose+ CSF_Red_blood_cell+ CSF_White_blood_cell +
+        WBC + N + L + HB +  ALB +  CrAg_titres_Classfication +  
+        ICP + Total_protein_.g.l.+ Glucose_.mmol.l. +
+        Glasgow_classification_1 +  CURB_65_classification +  
+        Sofa_classification_2 
+        | Death.x,
+       data=train4,
+      extra.col=list(`P-value`=pvalue),
+     #  topclass="Rtable1-zebra", #三线表格式
+    #  overall="Total",
+      overall = FALSE,
+       render.continuous=dfc_render_cont,
+       render.categorical=dfc_render_cat
+       )
+t1_test
+```
+
+
+```{r }
+t3_cyto_btest <-  table1(~ Il_1b + Il_1Ra + Il_2 + Il_4 +Il_6 +Il_7 +
+                Il_8 +Il_9 +
+                Il_10+Il_12_p70+Il_13+Il_15+Il_17+Eotaxin+
+                Fgf_Basic_44+G_Csf+                     
+                Gm_Csf+Ifn_g+Ip_10+Mcp_1_Mcaf+Mip_1a+Pdgf_Bb+
+                Mip_1b+Rantes+ Tnf_a+Vegf
+       | Death.x,
+       data=train4,
+      extra.col=list(`P-value`=pvalue),
+     #  topclass="Rtable1-zebra", #三线表格式
+    #  overall="Total",
+       overall = FALSE,
+       render.continuous=dfc_render_cont,
+       render.categorical=dfc_render_cat
+       )
+t3_cyto_btest
+```
+
+
+
+```{r}
+# df_cyb$Il_1Ra
+# train4$Il_1Ra
+# 
+# log10(2089.27)
+```
+
+
+
+```{r}
+vars_test <- c("Il_1b","Il_1Ra" , "Il_2" , "Il_4" ,"Il_6" ,"Il_7" ,
+          "Il_8", "Il_9",  "Il_10", "Il_12_p70", "Il_13", "Il_15",
+          "Il_17","Eotaxin" ,"Fgf_Basic_44", "G_Csf","Gm_Csf", "Ifn_g",
+          "Ip_10","Mcp_1_Mcaf","Mip_1a", "Pdgf_Bb","Mip_1b","Rantes",
+          "Tnf_a","Vegf")
+
+list_pvalue <- lapply(vars_test, function (i) {
+    frm <- formula(paste0(i, '~ Death.x'))
+    tt <- t.test(frm, train4)
+    data.frame(Variable=i,
+               T=tt$statistic,
+               P=tt$p.value)
+  })
+
+tt_test <- do.call(rbind, list_pvalue)
+tt_test
+
+```
+
+
+```{r}
+pv_tt <- as.numeric(tt_test$P)
+fdr<- fdrtool(pv_tt,
+              statistic="pvalue")
+fdr$qval
+cbind(tt_test,fdr$qval) %>% 
+  mutate(FDR = fdr$qval) %>% 
+  dplyr:: select(c("Variable", "P", "FDR"))
+```
+
+
+
+```{r all tests_list function}
+tests_list <- lapply(train4[-ncol(train4)], function(x){
+  tryCatch({
+    df <-  train4
+    if(is.numeric(x)){
+      if(length(levels(train4$Death.x)) == 2){
+      t.test( x ~ Death.x, data = df)
+      }else{
+      aov( x ~ Death.x, data = df)
+      }
+    }else{
+     tbl <- table(x, train4$Death.x)
+      chisq.test(tbl)
+    }
+     
+   }, error = function(e) e)
+})
+
+#err <- sapply(tests_list, inherits, "error")
+
+
+# tests_list[[err]]
+```
+
+
+```{r}
+# tests_list$Il_6
+
+```
+
+
+```{r}
+p_list <- as.data.frame(do.call(rbind, tests_list))
+p_list <- rownames_to_column(p_list)
+p_list$p.value <- as.numeric(p_list$p.value)
+p_list$statistic <- as.numeric(p_list$statistic)
+p_list$p.value <- round(p_list$p.value,3)
+
+p_list_t4 <- p_list %>% 
+  dplyr::select(c("rowname","p.value")) %>% 
+  filter(!is.na(p.value)) %>% 
+  filter(p.value != 1) %>% 
+  filter(p.value != 0)
+
+dim(p_list_t4)
+head(p_list_t4,50)
+tail(p_list_t4,50)
+```
+
+
+
+
+```{r}
+pv_t4 <- as.numeric(p_list_t4$p.value)
+fdr_test_train4 <- fdrtool(pv_t4,
+                    statistic="pvalue")
+fdr_test_train4$qval # estimated Fdr values
+#fdr_test_train4$lfdr#estimated local fdr
+
+```
+
+
+```{r}
+pv_ls_t4 <- cbind(p_list_t4, fdr_test_train4$qval) %>% 
+      mutate(FDR= fdr_test_train4$qval) %>% 
+      dplyr::select(c("rowname", "p.value", "FDR"))
+
+head(pv_ls_t4,50)
+# tail(pv_ls_t4,50)
+```
+
+
+
+```{r}
+# i <- sapply(dfc_sur1, is.factor)
+# dict <- lapply(dfc_sur1[i], \(x) setNames(seq_len(nlevels(x)), levels(x)))
+# dfc_sur1[i] <- lapply(dfc_sur1[i], as.integer)
+
+```
+
+
+##Survival analysis
+###Univariate analysis
+```{r train3}
+
+#all clinical data and cytokine data,
+#all time and status have been estalblished
+#all cytokine haves been log10
+dfc_b_all <- merge(dfc_sur1,
+                   dfc_sur_1,
+                   by="Id")
+dim(dfc_b_all)
+
+```
+
+
+
+
+```{r}
+set.seed(1)
+sample3 <- sample(c(TRUE, FALSE),
+                  nrow(dfc_b_all), replace=TRUE, prob=c(0.7,0.3))
+train3  <- dfc_b_all[sample3, ] #36
+test3   <- dfc_b_all[!sample3, ] #17
+
+dim(train3)
+dim(test3)
+```
+
+
+
+```{r Univariate Cox regression1}
+covar_test <- c(
+        #  p*
+          "Il_1Ra.x", "Mcp_1_Mcaf.x",
+        #p,0.1
+        "Il_6.x", "Il_8.x", "Ifn_g.x", "Ip_10.x",
+         "Vegf.x","Il_10.x",
+       "Respiratory_Symptom_x", 
+                  "Dyspnea_x",
+               # "Glasgow_Classification_1_x" ,
+                 "Glasgow_Severe_x",
+                 "Icp_x" ,
+                 "Icp_x2", 
+                 "Icp_180_330_x",
+                 "Icp_80_180_x",
+                # "Curb_65_Classification_x", 
+                  "Curb_65_High_Risk_x",
+                 "Curb_65_Low_Risk_x"
+                 
+          )
+
+
+```
+
+
+```{r}
+dim(train3)
+head(train3)
+```
+
+
+```{r}
+set.seed(2)
+univ_formulas_test <- sapply(covar_test,
+                        function(x) 
+                        as.formula(paste('Surv(time.x, status.x)~', x)))
+
+
+univ_modelstest <- lapply( univ_formulas_test, 
+                       function(x){coxph(x, 
+                                  data=train3)})
+#univ_modelstest
+```
+
+
+
+
+```{r}
+univ_test <- lapply(univ_modelstest ,
+                    univ_table)
+class(univ_test )
+
+#str(univ_results1)
+#lapply(univ_results1,length)
+# length(univ_results$Nrt_is_Nrt_is_Nnrt_is) <- 4
+
+res_test <- t(as.data.frame(univ_test , check.names = FALSE)) 
+res_test <- as.data.frame(res_test)
+
+```
+
+
+```{r}
+#FDR adjust
+p_test <- as.numeric(res_test$p.value)
+fdr_test <- fdrtool(p_test,
+                    statistic="pvalue")
+fdr_test$qval # estimated Fdr values
+fdr_test$lfdr#estimated local fdr
+```
+
+
+```{r}
+res_test1 <- cbind(res_test,fdr_test$qval) %>% 
+  rename(FDR="fdr_test$qval")
+res_test1 <- as.data.frame(res_test1)
+res_test1
+# path=file.path(plot_dir, "var_list.Rdata")
+# save(res_test1 , file = path)
+
+```
+
+
+```{r}
+sorted_res_test1 <-  res_test1 %>% 
+  rownames_to_column() %>% 
+  arrange(FDR) %>% 
+  filter(FDR < 0.15) %>% 
+  gt()
+
+
+sorted_res_test2 <-  res_test1 %>% 
+  rownames_to_column() %>% 
+  arrange(p.value) %>% 
+  filter(FDR < 0.15) %>% 
+  gt()
+#sorted_res_test1
+#rownames(sorted_res_test1)
+```
+
+
+
+
+
+
+```{r}
+# pcurbp <- file.path(plot_dir,
+#                  "pcurbp.pdf")
+# 
+# surv_curb <- survfit(Surv(time, status) ~ Curb_65_Classification_x,
+#                     data = train3)
+# 
+# pcurb <- ggsurvplot(
+#     fit = surv_curb,
+#     data = dfc_sur1,
+#      palette = c("#2E9FDF",  "#E7B800",  "red3"),
+#     pval = TRUE,  # add the p-value of comparing the differences among groups
+#  #   conf.int = TRUE, # plot the confidence interval of the survival probability
+#    # surv.median.line = "hv",# draw the survival median line horizontally & vertically
+#    # risk.table = TRUE, # draw the risk table below the graph
+#     xlab = "Months", 
+#     ylab = "Overall survival probability",
+#  ggtheme=my_theme()
+#     #tables.height = 0.3
+#     )
+
+# pg$plot <- pg$plot+
+#   scale_x_continuous(expand = c(0, 0, .05, 0)) +
+#   scale_y_continuous(expand = c(0, 0, .05, 0))
+# pg$plot
+# ggsave(pgp, pg$plot, width = 7, height = 5)
+```
+
+
+
+###Multi Models
+
+```{r multi Model test}
+set.seed(2)
+## Null model
+coxph_null_test  <- coxph(Surv(time.x, status.x) ~ 1, data = train3)
+#dim(train3)
+```
+
+
+
+```{r}
+train3$Il1ra_6 <- train3$Il_1Ra.x* train3$Il_6.x
+#+ Il1ra_6
+
+```
+
+
+```{r step-wise model list2}
+model_var_list <- c(
+      "Il_1Ra.x", #m1
+      "Il_1Ra.x + Il_6.x ",
+      "Il_1Ra.x + Il_6.x + Curb_65_High_Risk_x",
+      "Il_1Ra.x + Il_6.x + Curb_65_High_Risk_x + Curb_65_Low_Risk_x" ,
+      #"Il_1Ra.x + Il_6.x + Curb_65_High_Risk_x + Il_8.x",
+      "Il_1Ra.x + Il_6.x + Curb_65_High_Risk_x + Curb_65_Low_Risk_x + Il_8.x",
+      "Il_1Ra.x + Il_6.x + Curb_65_High_Risk_x + Curb_65_Low_Risk_x + Il_8.x + Mcp_1_Mcaf.x",
+      "Il_1Ra.x + Il_6.x + Curb_65_High_Risk_x + Curb_65_Low_Risk_x + Il_8.x + Mcp_1_Mcaf.x + Icp_180_330_x",
+     "Il_1Ra.x + Il_6.x + Curb_65_High_Risk_x + Curb_65_Low_Risk_x + Il_8.x + Mcp_1_Mcaf.x + Icp_180_330_x + Glasgow_Severe_x",
+     "Il_6.x") #m8
+```
+
+
+
+
+```{r}
+# "model1","model2", "model3", "model4",
+#                     "model5", "model6", "model7", "model8"
+
+
+```
+
+
+
+
+```{r establlish cox model using train set}
+set.seed(2)
+mul_formulas_test <- sapply(model_var_list,
+                        function(x) 
+                        as.formula(paste('Surv(time.x, status.x)~', x)))
+
+
+mul_model_res <- lapply( mul_formulas_test, 
+                       function(x){coxph(x, 
+                                  data=train3)})
+```
+
+
+```{r}
+#Test the proportional hazards assumption for a Cox regression model fit
+mul_model_ph <- lapply( mul_model_res, 
+                       function(x){cox.zph(x)})
+#>0.05 no time-dependent coefficient
+```
+
+
+
+```{r}
+
+names(mul_model_res) <- c("model1","model2", "model3", "model4",
+                          "model5", "model6", "model7", "model8",
+                          "model9")
+# multimodel_result <- lapply(mul_model_test,
+#                     univ_table)
+
+#mul_model_res
+#names(mul_model_res)
+
+```
+
+
+
+```{r}
+#model9
+ ggforest(mul_model_res$model9,  #coxph得到的Cox回归结果
+           data = train3,  #数据集
+           main = 'Hazard ratio of data',  #标题
+           cpositions = c(0.05, 0.2, 0.35, 0.5),  #前三列距离
+           fontsize = 0.6, #字体大小
+           refLabel = 'reference', #相对变量的数值标签，也可改为1
+           noDigits = 2
+           # arrow = TRUE,
+           # arrow.labels = c("increased risk", "decreased risk")
+           )
+
+
+
+```
+
+
+```{r}
+for_m1 <- file.path(plot_dir,
+                 "pfor_m1.pdf")
+
+for_m2 <- file.path(plot_dir,
+                 "pfor_m2.pdf")
+
+
+for_m3 <- file.path(plot_dir,
+                 "pfor_m3.pdf")
+
+
+
+for_m4 <- file.path(plot_dir,
+                 "pfor_m4.pdf")
+
+# 森林图可视化展示
+
+pfor_m1 <- ggforest(mul_model_res$model1,  #coxph得到的Cox回归结果
+           data = train3,  #数据集
+           main = 'Hazard ratio of data',  #标题
+           cpositions = c(0.05, 0.2, 0.35, 0.5),  #前三列距离
+           fontsize = 0.6, #字体大小
+           refLabel = 'reference', #相对变量的数值标签，也可改为1
+           noDigits = 2
+           # arrow = TRUE,
+           # arrow.labels = c("increased risk", "decreased risk")
+           ) #保留HR值以及95%CI的小数位数
+
+
+
+pfor_m2 <- ggforest(mul_model_res$model2,  #coxph得到的Cox回归结果
+           data = train3,  #数据集
+           main = 'Hazard ratio of data',  #标题
+           cpositions = c(0.05, 0.2, 0.35, 0.5),  #前三列距离
+           fontsize = 0.6, #字体大小
+           refLabel = 'reference', #相对变量的数值标签，也可改为1
+           noDigits = 2
+           # arrow = TRUE,
+           # arrow.labels = c("increased risk", "decreased risk")
+           ) #保留HR值以及95%CI的小数位数
+
+
+
+pfor_m3 <- ggforest(mul_model_res$model3,  #coxph得到的Cox回归结果
+           data = train3,  #数据集
+           main = 'Hazard ratio of data',  #标题
+           cpositions = c(0.05, 0.2, 0.35, 0.5),  #前三列距离
+           fontsize = 0.6, #字体大小
+           refLabel = 'reference', #相对变量的数值标签，也可改为1
+           noDigits = 2
+           # arrow = TRUE,
+           # arrow.labels = c("increased risk", "decreased risk")
+           ) #保留HR值以及95%CI的小数位数
+
+# pfor_m4 <- ggforest(mul_model_res$model4,  #coxph得到的Cox回归结果
+#            data = train3,  #数据集
+#            main = 'Hazard ratio of data',  #标题
+#            cpositions = c(0.05, 0.2, 0.35, 0.5),  #前三列距离
+#            fontsize = 0.6, #字体大小
+#            refLabel = 'reference', #相对变量的数值标签，也可改为1
+#            noDigits = 2
+#            # arrow = TRUE,
+#            # arrow.labels = c("increased risk", "decreased risk")
+#            ) #保留HR值以及95%CI的小数位数
+
+pfor_m1
+pfor_m2
+pfor_m3
+pfor_m4
+
+
+ggsave(for_m1, pfor_m1, width = 8, height = 5)
+ggsave(for_m2, pfor_m2, width = 8, height = 5)
+ggsave(for_m3, pfor_m3, width = 8, height = 5)
+ggsave(for_m4, pfor_m4, width = 8, height = 5)
+
+
+```
+
+
+
+```{r}
+
+# for_m1_4 <- file.path(plot_dir,
+#                  "pfor_m1_4.pdf")
+
+ggarrange(pfor_m1, pfor_m2,
+          nrow=2,
+          labels=c("A","B"))
+
+ggarrange(pfor_m3, pfor_m4,
+          nrow=2,labels=c("C","D"))
+#dev.off()
+```
+
+
+
+
+
+
+```{r prediction with different model using test set}
+set.seed(2)
+mul_pred_test <- lapply(
+                mul_model_res, 
+                function(x) predict(x, 
+                                     newdata = test3, 
+                                    type = "lp" )) %>% 
+  as.data.frame() %>% 
+  mutate(model1_lp  = model1,
+         model2_lp  = model2,
+         model3_lp  = model3,
+         model4_lp  = model4,
+         model5_lp  = model5,
+         model6_lp  = model6,
+         model7_lp = model7,
+         model8_lp = model8 ,
+         model9_lp = model9 ,)
+```
+
+
+
+```{r test3_test}
+dim(test3)
+test3_test <- cbind(test3, mul_pred_test)
+
+dim(test3_test)
+#names(test3_test )
+```
+
+
+```{r ROC and AUC 12}
+ set.seed(2)
+mul_roc12 <- function(x) {
+  if(is.na(x)) {x=FALSE
+  } else {
+  survivalROC(
+    Stime = test3_test$time.x,
+    status = test3_test$status.x,
+    marker = test3_test[x],
+    predict.time = 12,
+    method = "NNE",  # Nearest Neighbor Estimation (NNE) 
+    span = 0.25 * nrow(test3_test)^(-0.20)
+  )
+   } 
+}
+
+```
+
+
+
+
+```{r ROC and AUC24}
+set.seed(2)
+mul_roc24 <- function(x) {
+  if(is.na(x)) {x=FALSE
+  } else {
+  survivalROC(
+    Stime = test3_test$time.x,
+    status = test3_test$status.x,
+    marker = test3_test[x],
+    predict.time = 24,
+    method = "NNE",  # Nearest Neighbor Estimation (NNE) 
+    span = 0.25 * nrow(test3_test)^(-0.20)
+  )
+   } 
+}
+
+```
+
+
+
+```{r ROC and AUC36}
+set.seed(2)
+mul_roc36 <- function(x) {
+  if(is.na(x)) {x=FALSE
+  } else {
+  survivalROC(
+    Stime = test3_test$time.x,
+    status = test3_test$status.x,
+    marker = test3_test[x],
+    predict.time = 36,
+    method = "NNE",  # Nearest Neighbor Estimation (NNE) 
+    span = 0.25 * nrow(test3_test)^(-0.20)
+  )
+   } 
+}
+
+```
+
+
+
+
+```{r}
+mul_model_lplist <- c("model1_lp", "model2_lp", "model3_lp", "model4_lp",
+                "model5_lp", "model6_lp", "model7_lp", "model8_lp", "model9_lp"
+                )
+
+
+```
+
+
+
+
+```{r}
+# mul_auc12 <- sapply(mul_model_lplist, 
+#                     FUN = mul_roc12
+#                     )
+# mul_auc12
+# 
+# mul_auc24 <- sapply(mul_model_lplist, 
+#                     FUN = mul_roc24
+#                     )
+# mul_auc24
+# 
+# mul_auc36 <- sapply(mul_model_lplist, 
+#                     FUN = mul_roc36
+#                     )
+# mul_auc36
+
+```
+
+
+
+```{r}
+mul_auc12 <- sapply(mul_model_lplist, 
+                    FUN = mul_roc12,
+                    simplify = FALSE,USE.NAMES = TRUE
+                    )
+#mul_auc1
+
+# mul_auc12_ci <- lapply(mul_model_lplist, 
+#                     FUN = mul_roc12_ci
+#                     )
+
+
+
+
+mul_auc24 <- sapply(mul_model_lplist, 
+                    FUN = mul_roc24,
+                    simplify = FALSE,USE.NAMES = TRUE
+                    )
+#mul_auc24
+
+# mul_auc24_ci <- sapply(mul_model_lplist, 
+#                     FUN = mul_roc24_ci,
+#                     simplify = FALSE,USE.NAMES = TRUE
+#                     )
+
+
+
+mul_auc36 <- sapply(mul_model_lplist, 
+                    FUN = mul_roc36,
+                    simplify = FALSE,USE.NAMES = TRUE
+                    )
+```
+
+
+
+
+```{r}
+#mul_auc12$model2_lp$AUC
+#return AUC of each model in the list
+AUC12 <- unlist(lapply(mul_auc12, "[[", "AUC"))
+AUC24 <- unlist(lapply(mul_auc24, "[[", "AUC"))
+AUC36 <- unlist(lapply(mul_auc36, "[[", "AUC"))
+  
+AUC_multest <- setNames(list(AUC12,AUC24,AUC36),  c("AUC12", "AUC24","AUC36")) %>% 
+               as.data.frame()
+```
+
+
+
+```{r}
+auc <- AUC_multest %>% 
+  rownames_to_column() %>% 
+  gt()
+```
+
+
+```{r function_multivariate_table}
+# mulcox_table <-  function(x){ 
+#                           x <- summary(x)
+#                           p.value<-signif(x$wald["pvalue"], digits=2)
+#                           wald.test<-signif(x$wald["test"], digits=2)
+#                           beta<-signif(x$coef[1], digits=2);#coeficient beta
+#                           HR <-signif(x$coef[2], digits=2);#exp(beta)
+#                           HR.confint.lower <- 
+#                             signif(x$conf.int[,"lower .95"],2)
+#                           HR.confint.upper <- 
+#                             signif(x$conf.int[,"upper .95"],2)
+#                           HR <- paste0(HR, "(", 
+#                                        HR.confint.lower, "-", 
+#                                        HR.confint.upper, ")")
+#                           res<-c(beta, HR, wald.test, p.value)
+#                           names(res)<-c("beta", "HR (95% CI for HR)",  
+#                                         "wald.test", "p.value")
+#                           return(res)
+#                           #return(exp(cbind(coef(x),confint(x))))
+#                          }
+```
+
+
+
+
+##Plot time-dependent ROC(1-2-3 year)
+```{r model_helper1}
+## Define a helper function to evaluate at various t
+mulROC_helper1 <- function(t) {
+    survivalROC(Stime        = test3_test$time.x,
+                status       = test3_test$status.x,
+                marker       = test3_test$model1_lp,
+                predict.time = t,
+                method       = "NNE",  
+                #Kaplan-Meier (KM) or Nearest Neighbor Estimation (NNE) 
+                span = 0.25 * nrow(test3_test)^(-0.20)
+                )
+}
+```
+
+
+
+```{r}
+## Evaluate every 12 months
+surROC_m1 <- tibble(t = 12 * c(1,2,3)) %>%
+    dplyr::mutate(
+      survivalROC = purrr::map(t, mulROC_helper1),
+           ## Extract scalar AUC
+           auc = map_dbl(survivalROC, magrittr::extract2, "AUC"),
+           ## Put cut off dependent values in a data_frame
+           df_survivalROC = map(survivalROC, function(obj) {
+               as_data_frame(obj[c("cut.values","TP","FP")])
+           })) %>%
+    dplyr::select(-survivalROC) %>%
+    unnest(cols = c(df_survivalROC)) %>%
+    arrange(t, FP, TP)
+
+```
+
+
+
+```{r}
+## Plot
+surROC_m1 %>%
+    ggplot(mapping = aes(x = FP, y = TP
+                        )) +
+   geom_point( aes(x = FP, y = TP),
+      color = 'salmon') +
+    geom_line( aes(x = FP, y = TP),
+              color = 'salmon' ) +
+    geom_label(data = surROC_m1 %>% 
+                 dplyr::select(t,auc) %>% unique,
+               mapping = aes(label = sprintf("%.3f", auc)), x = 0.5, y = 0.5) +
+  # annotate('text', x = .5, y = .5, label = paste0('AUC: ', round(auc(roc_mod2), digits = 2)))
+    facet_wrap( ~ t) +
+    theme_bw() +
+    theme(axis.text.x = element_text(angle = 90, vjust = 0.5),
+          legend.key = element_blank(),
+          plot.title = element_text(hjust = 0.5),
+          strip.background = element_blank())
+
+
+
+```
+
+
+
+```{r model_helper2}
+## Define a helper function to evaluate at various t
+mulROC_helper2 <- function(t) {
+    survivalROC(Stime        = test3_test$time.x,
+                status       = test3_test$status.x,
+                marker       = test3_test$model2_lp,
+                predict.time = t,
+                method       = "NNE",  
+                #Kaplan-Meier (KM) or Nearest Neighbor Estimation (NNE) 
+                span = 0.25 * nrow(test3_test)^(-0.20)
+                )
+}
+```
+
+
+
+```{r}
+## Evaluate every 12 months
+surROC_m2 <- tibble(t = 12 * c(1,2,3)) %>%
+    dplyr::mutate(
+      survivalROC = purrr::map(t, mulROC_helper2),
+           ## Extract scalar AUC
+           auc = map_dbl(survivalROC, magrittr::extract2, "AUC"),
+           ## Put cut off dependent values in a data_frame
+           df_survivalROC = map(survivalROC, function(obj) {
+               as_data_frame(obj[c("cut.values","TP","FP")])
+           })) %>%
+    dplyr::select(-survivalROC) %>%
+    unnest(cols = c(df_survivalROC)) %>%
+    arrange(t, FP, TP)
+
+```
+
+
+
+```{r}
+## Plot
+surROC_m2 %>%
+    ggplot(mapping = aes(x = FP, y = TP
+                        )) +
+   geom_point( aes(x = FP, y = TP),
+      color = "#0892D0") +
+    geom_line( aes(x = FP, y = TP),
+              color = '#0892D0' ) +
+    geom_label(data = surROC_m2 %>% 
+                 dplyr::select(t,auc) %>% unique,
+               mapping = aes(label = sprintf("%.3f", auc)), x = 0.5, y = 0.5) +
+  # annotate('text', x = .5, y = .5, label = paste0('AUC: ', round(auc(roc_mod2), digits = 2)))
+    facet_wrap( ~ t) +
+    theme_bw() +
+    theme(axis.text.x = element_text(angle = 90, vjust = 0.5),
+          legend.key = element_blank(),
+          plot.title = element_text(hjust = 0.5),
+          strip.background = element_blank())
+
+
+
+```
+
+##model3
+```{r model_helper3}
+## Define a helper function to evaluate at various t
+mulROC_helper3 <- function(t) {
+    survivalROC(Stime        = test3_test$time.x,
+                status       = test3_test$status.x,
+                marker       = test3_test$model3_lp,
+                predict.time = t,
+                method       = "NNE",  
+                #Kaplan-Meier (KM) or Nearest Neighbor Estimation (NNE) 
+                span = 0.25 * nrow(test3_test)^(-0.20)
+                )
+}
+```
+
+
+
+```{r}
+## Evaluate every 12 months
+surROC_m3 <- tibble(t = 12 * c(1,2,3)) %>%
+    dplyr::mutate(
+      survivalROC = purrr::map(t, mulROC_helper3),
+           ## Extract scalar AUC
+           auc = map_dbl(survivalROC, magrittr::extract2, "AUC"),
+           ## Put cut off dependent values in a data_frame
+           df_survivalROC = map(survivalROC, function(obj) {
+               as_data_frame(obj[c("cut.values","TP","FP")])
+           })) %>%
+    dplyr::select(-survivalROC) %>%
+    unnest(cols = c(df_survivalROC)) %>%
+    arrange(t, FP, TP)
+
+```
+
+
+
+```{r}
+## Plot
+surROC_m3 %>%
+    ggplot(mapping = aes(x = FP, y = TP
+                        )) +
+   geom_point( aes(x = FP, y = TP),
+      color = '#61D04F') +
+    geom_line( aes(x = FP, y = TP),
+              color = '#61D04F' ) +
+    geom_label(data = surROC_m3 %>% 
+                 dplyr::select(t,auc) %>% unique,
+               mapping = aes(label = sprintf("%.3f", auc)), x = 0.5, y = 0.5) +
+  # annotate('text', x = .5, y = .5, label = paste0('AUC: ', round(auc(roc_mod2), digits = 2)))
+    facet_wrap( ~ t) +
+    theme_bw() +
+    theme(axis.text.x = element_text(angle = 90, vjust = 0.5),
+          legend.key = element_blank(),
+          plot.title = element_text(hjust = 0.5),
+          strip.background = element_blank())
+
+
+
+```
+
+
+###model4
+
+```{r model_helper4}
+## Define a helper function to evaluate at various t
+mulROC_helper4 <- function(t) {
+    survivalROC(Stime        = test3_test$time.x,
+                status       = test3_test$status.x,
+                marker       = test3_test$model4_lp,
+                predict.time = t,
+                method       = "NNE",  
+                #Kaplan-Meier (KM) or Nearest Neighbor Estimation (NNE) 
+                span = 0.25 * nrow(test3_test)^(-0.20)
+                )
+}
+```
+
+
+
+```{r}
+## Evaluate every 12 months
+surROC_m4 <- tibble(t = 12 * c(1,2,3)) %>%
+    dplyr::mutate(
+      survivalROC = purrr::map(t, mulROC_helper4),
+           ## Extract scalar AUC
+           auc = map_dbl(survivalROC, magrittr::extract2, "AUC"),
+           ## Put cut off dependent values in a data_frame
+           df_survivalROC = map(survivalROC, function(obj) {
+               as_data_frame(obj[c("cut.values","TP","FP")])
+           })) %>%
+    dplyr::select(-survivalROC) %>%
+    unnest(cols = c(df_survivalROC)) %>%
+    arrange(t, FP, TP)
+
+```
+
+
+
+
+
+```{r}
+## Plot
+surROC_m4 %>%
+    ggplot(mapping = aes(x = FP, y = TP
+                        )) +
+   geom_point( aes(x = FP, y = TP),
+      color = 'purple') +
+    geom_line( aes(x = FP, y = TP),
+              color = 'purple' ) +
+    geom_label(data = surROC_m4 %>% 
+                 dplyr::select(t,auc) %>% unique,
+               mapping = aes(label = sprintf("%.3f", auc)), x = 0.5, y = 0.5) +
+  # annotate('text', x = .5, y = .5, label = paste0('AUC: ', round(auc(roc_mod2), digits = 2)))
+    facet_wrap( ~ t) +
+    theme_bw() +
+    theme(axis.text.x = element_text(angle = 90, vjust = 0.5),
+          legend.key = element_blank(),
+          plot.title = element_text(hjust = 0.5),
+          strip.background = element_blank())
+
+
+
+```
+
+
+
+
+
+```{r}
+roc_m14 <- file.path(plot_dir,
+                 "roc_m14.pdf")
+
+proc_m14 <- 
+ggplot() +
+    # geom_point(data = survivalROC_data1, aes(x = FP, y = TP),
+    #            color = 'salmon') +
+    geom_line(data = surROC_m1,
+              aes(x = FP, y = TP),
+              color = 'salmon' ,
+              size=1) +
+   # geom_label(data = surROC_m1 %>% 
+   #               dplyr::select(t,auc) %>% unique,
+   #            colour = 'salmon',
+   #            mapping = aes(label = paste0("Model1 AUC:", sprintf("%.3f", auc))),
+   #            x = 0.63, y = 0.05)+
+  
+    geom_line( data = surROC_m2,
+               aes(x = FP, y = TP),
+               color = 'cornflowerblue',
+               size=1) +
+   # geom_label(data = surROC_m2 %>% 
+   #               dplyr::select(t,auc) %>% unique,
+   #             colour = "cornflowerblue",
+   #             mapping = aes(label = paste0("Model2 AUC:", sprintf("%.3f", auc))),
+   #            x = 0.63, y = 0.15)+
+  
+  geom_line( data = surROC_m3,
+               aes(x = FP, y = TP),
+               color = '#FFAC1C',
+               size=1) +
+   # geom_label(data = surROC_m3 %>% 
+   #               dplyr::select(t,auc) %>% unique,
+   #            colour = '#FFAC1C',
+   #            mapping = aes(label = paste0("Model3 AUC:", sprintf("%.3f", auc))),
+   #            x =0.63, y = 0.25)+
+   # 
+  geom_line( data = surROC_m4,
+               aes(x = FP, y = TP),
+               color = 'purple',
+               size=1) +
+   # geom_label(data = surROC_m4 %>% 
+   #               dplyr::select(t,auc) %>% unique,
+   #             colour = 'purple',
+   #             mapping = aes(label = paste0("Model4 AUC:", sprintf("%.3f", auc))), 
+   #            x = 0.63, y = 0.35)+
+  
+  # geom_text(data = surROC_m1,
+  #           aes(x = FP, y = TP),
+  #           size=6)+
+
+   # geom_line( data = survivalROC_data_all,
+   #             aes(x = FP, y = TP),
+   #             color = 'purple',
+   #             size=1) +
+    # geom_label(data = survivalROC_data1 %>% 
+    #              dplyr::select(t,auc) %>% unique,
+    #            mapping = aes(label = sprintf("%.3f", auc)), x = 0.5, y = 0.5) +
+    facet_wrap( ~ t) +
+    theme_bw() +
+  # my_theme()+
+    theme(
+      axis.text = element_text(size = 10 ),
+      panel.border = element_rect(fill=NA,color="black", size=0.8, 
+                                  linetype="solid"),
+      axis.text.x = element_text(angle = 45, vjust = 0.5),
+       legend.key = element_blank(),
+          plot.title = element_text(hjust = 0.5),
+          strip.background = element_blank(),
+          # axis.line.y = element_line(linetype=1,
+          #                     color="black",
+          #                     size=1),
+         axis.ticks.y = element_line(size = 1),
+         axis.ticks.x = element_line(size = 1)
+      )+
+      labs(x = 'False-positive rate', y = 'True-positive rate'
+           #title = 'Simulated ROC curves with virtually identical AUCs'
+           ) +
+       # annotate('text', x = .5, y = .5,
+       #     label = 
+       #       paste0('AUC for blue ROC curve: ~', 
+       #              round(auc_roc1$value, digits = 3), 
+       #              '\nAUC for red ROC curve: ~', 
+       #              round(auc_roc2$value, digits = 3)))
+     scale_x_continuous(expand=c(0.01,0))+
+     scale_y_continuous(expand=c(0,0.01), limit=c(0,NA))+
+     geom_abline(intercept = 0, 
+                 slope = 1,
+                 #size=0.9,
+                color = "black", linetype = "dashed")
+
+proc_m14
+
+ggsave(roc_m14, proc_m14, width = 9, height = 4)
+
+
+```
+
+
+```{r}
+roc_m3m4 <- file.path(plot_dir,
+                 "roc_m3m4.pdf")
+
+proc_m3m4 <- 
+ggplot() +
+    # geom_point(data = survivalROC_data1, aes(x = FP, y = TP),
+    #            color = 'salmon') +
+    # geom_line(data = surROC_m1,
+    #           aes(x = FP, y = TP),
+    #           color = 'salmon' ,
+    #           size=1) +
+    # # #  # geom_point(data = survivalROC_data,
+    # # #  #           aes(x = FP, y = TP), 
+    # # #  #           color = 'cornflowerblue' ) +
+    # geom_line( data = surROC_m2,
+    #            aes(x = FP, y = TP),
+    #            color = 'cornflowerblue',
+    #            size=1) +
+  geom_line( data = surROC_m3,
+               aes(x = FP, y = TP),
+               color = '#FFAC1C',
+               size=1) +
+  geom_line( data = surROC_m4,
+               aes(x = FP, y = TP),
+               color = 'purple',
+               size=1) +
+   # geom_line( data = survivalROC_data_all,
+   #             aes(x = FP, y = TP),
+   #             color = 'purple',
+   #             size=1) +
+    # geom_label(data = survivalROC_data1 %>% 
+    #              dplyr::select(t,auc) %>% unique,
+    #            mapping = aes(label = sprintf("%.3f", auc)), x = 0.5, y = 0.5) +
+    facet_wrap( ~ t) +
+    theme_bw() +
+  # my_theme()+
+    theme(
+      panel.border = element_rect(fill=NA,color="black", size=0.8, 
+                                  linetype="solid"),
+      axis.text.x = element_text(angle = 90, vjust = 0.5),
+          legend.key = element_blank(),
+          plot.title = element_text(hjust = 0.5),
+          strip.background = element_blank(),
+          # axis.line.y = element_line(linetype=1,
+          #                     color="black",
+          #                     size=1),
+         axis.ticks.y = element_line(size = 1),
+         axis.ticks.x = element_line(size = 1)
+      )+
+      labs(x = 'False-positive rate', y = 'True-positive rate'
+           #title = 'Simulated ROC curves with virtually identical AUCs'
+           ) +
+       # annotate('text', x = .5, y = .5,
+       #     label = 
+       #       paste0('AUC for blue ROC curve: ~', 
+       #              round(auc_roc1$value, digits = 3), 
+       #              '\nAUC for red ROC curve: ~', 
+       #              round(auc_roc2$value, digits = 3)))
+     scale_x_continuous(expand=c(0.01,0))+
+     scale_y_continuous(expand=c(0,0.01), limit=c(0,NA))+
+     geom_abline(intercept = 0, 
+                 slope = 1,
+                 #size=0.9,
+                color = "black", linetype = "dashed")
+
+proc_m3m4
+
+ggsave(roc_m3m4, proc_m3m4, width = 9, height = 4)
+
+
+```
+
+```{r}
+
+
+
+# Pre0 <-rms::Predict(fit, Il_1b,
+#                 fun=exp, type="predictions",
+#                 ref.zero=TRUE,conf.int = 0.95,digits=2);
+# ##其中fun是转化函数
+# ggplot(Pre0)
+# View(Pre0)
+```
+
+
+
+
+```{r}
+# psur <- ggcoxfunctional(mul.cox,  data = dfc_sur_1, 
+#                 point.col = "blue", point.alpha = 0.6)
+
+
+
+
+```
+
+```{r}
+# library(survival)
+# library(tidyverse)
+# library(broom)
+# 
+# coxph(Surv(time, status) ~ sex + ascites + spiders + hepato + edema, 
+#       data = pbc) %>%
+#   tidy() %>%
+#   mutate(upper = estimate + 1.96 * std.error,
+#          lower = estimate - 1.96 * std.error) %>%
+#   mutate(across(all_of(c("estimate", "lower", "upper")), exp)) %>%
+#   ggplot(aes(estimate, term, color = estimate > 1)) +
+#   geom_vline(xintercept = 1, color = "gray75") +
+#   geom_linerange(aes(xmin = lower, xmax = upper), size = 1.5, alpha = 0.5) +
+#   geom_point(size = 4) +
+#   theme_minimal(base_size = 16) +
+#   scale_color_manual(values = c("green4", "red3"), guide = "none") +
+#   xlim(c(0, 5)) +
+#   labs(title = "Hazard ratio for various clinical findings in PBC", y = NULL,
+#        x = "Hazard ratio estimate (95% Confidence Intervals)") +
+#   theme(axis.text.y = element_text(hjust = 0, size = 18))
+# 
+
+#str_replace(hiv_rna[1,1], "\\*10^", "e")
+```
+
+
+
